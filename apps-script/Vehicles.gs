@@ -217,6 +217,10 @@ function vehiclesDef_() {
                { name: "Police Report", label: "Police report #", type: "text" },
                { name: "Officer", type: "text" },
                { name: "Claim With", type: "choice", options: ["Ours", "Theirs", "Both"], default: "Ours" },
+               { name: "Repair Through", label: "Repair paid through", type: "choice", options: ["Our insurance", "Their insurance", "Self"],
+                 hint: "Our insurance gets the repair started even when they're at fault; our insurer then recovers it from theirs" },
+               { name: "Recovery", label: "Recovery from their insurer", type: "choice", options: ["Not started", "Requested", "In progress", "Recovered", "Partly recovered", "Not needed"],
+                 hint: "When our insurer paid but they're at fault: our insurer collects from theirs and our deductible comes back" },
                { name: "Policy ID", label: "Our policy", type: "ref", ref: "policies", hint: "Fills in from the vehicle's insurance card on the accident date" },
                { name: "Our Claim Number", label: "Our claim #", type: "text" },
                { name: "Deductible", type: "money" },
@@ -241,7 +245,7 @@ function vehiclesDef_() {
                { name: "Rental Rate", label: "Rental daily rate", type: "money" },
                { name: "Rental Covered", label: "Covered per day", type: "money" },
                { name: "Rental Max Days", label: "Max days covered", type: "number" },
-               { name: "Rental Paid By", type: "choice", options: ["Ours", "Theirs", "Us"] },
+               { name: "Rental Paid By", type: "choice", options: ["Ours", "Theirs", "Self"], hint: "Self = insurance isn't covering the rental" },
                { name: "Checklist", type: "text", readOnly: true },
                { name: "Follow Up Date", label: "Next follow-up", type: "date" },
                { name: "Follow Up Done", type: "bool" },
@@ -474,6 +478,13 @@ function vehBeforeSave_(tableKey, values, before, user, req) {
          if (pol) values["Policy ID"] = pol["Policy ID"];
       }
       if (merged["Rental Start"] && merged["Rental End"] && vehIso_(merged["Rental End"]) < vehIso_(merged["Rental Start"])) throw coreError_("INVALID", "The rental return date is before the rental start.");
+      if (values["Rental Paid By"] === "Us") values["Rental Paid By"] = "Self";
+      // Repair started on our insurance while they're at fault: both insurers are involved and
+      // our insurer has to recover from theirs.
+      if ("Repair Through" in values && merged["Repair Through"] === "Our insurance" && /^(Them|Shared)$/.test(merged["Fault"])) {
+         if (merged["Claim With"] !== "Both") values["Claim With"] = "Both";
+         if (!merged["Recovery"]) values["Recovery"] = "Not started";
+      }
       if ("Status" in values && VEH_CLAIM_CLOSED.indexOf(values["Status"]) !== -1 && !merged["Closed Date"]) values["Closed Date"] = coreDate_(vehToday_());
       if ("Status" in values && VEH_CLAIM_CLOSED.indexOf(values["Status"]) === -1) values["Closed Date"] = "";
    }
@@ -927,7 +938,7 @@ const VEH_SEED = {
       "Part": ["Cabin Air Filter", "Engine Air Filter", "Oil Filter", "Spark Plugs", "Brake Pads – Front", "Brake Pads – Rear", "Tires", "12V Battery", "Headlight Bulbs"],
       "Claim Status": ["Accident", "Reported", "Claim filed", "Inspection / estimate", "Approved", "In repair", "Repair complete", "Payment / reimbursement", "Closed", "Total loss", "Denied", "Withdrawn"],
       "Claim Checklist": ["Photos taken", "Police report", "Notified our insurer", "Claim number received", "Other party's insurance info", "Adjuster assigned", "Inspection done",
-         "Estimate received", "Repair shop chosen", "Rental arranged", "Rental returned", "Repair picked up", "Deductible paid", "Payment received", "Deductible / out-of-pocket reimbursed", "Claim closed"],
+         "Estimate received", "Repair shop chosen", "Rental arranged", "Rental returned", "Repair picked up", "Deductible paid", "Payment received", "Recovered from their insurer", "Deductible / out-of-pocket reimbursed", "Claim closed"],
       "Claim Money": ["Deductible", "Towing", "Rental (over the limit)", "Out of pocket", "Medical", "Insurance payment", "Reimbursement", "Diminished value", "Other"],
       "Claim Document Type": ["Damage photo", "Scene photo", "Police report", "Estimate", "Invoice", "Rental agreement", "Letter / email", "Check / payment", "Other"],
       "Claim Contact Type": ["Phone", "Email", "Letter", "In person", "Text", "Note"]
@@ -1048,6 +1059,16 @@ function vehiclesUpgrade() {
       VEH_SEED.lists[l].forEach((v, i) => { if (have.indexOf(v.toLowerCase()) === -1) add.push({ "List": l, "Value": v, "Sort": /^Claim (Status|Checklist)$/.test(l) ? i + 1 : "" }); });
    });
    if (add.length) modBulkInsert_(def, "lists", add, owner);
+   // Claim steps and checklist keep the seed order (a new item can land in the middle).
+   let resorted = 0;
+   if (add.length) modForget_(def, "lists");
+   ["Claim Status", "Claim Checklist"].forEach(l => modRows_(def, "lists", true).filter(r => r["List"] === l).forEach(r => {
+      const i = VEH_SEED.lists[l].map(x => x.toLowerCase()).indexOf(String(r["Value"]).toLowerCase());
+      if (i !== -1 && Number(r["Sort"]) !== i + 1) { modChange_(def, "lists", r, { "Sort": i + 1 }, owner); resorted++; }
+   }));
+   // Rental paid by "Us" is now "Self".
+   let renamed = 0;
+   modRows_(def, "claims", true).filter(r => r["Rental Paid By"] === "Us").forEach(r => { modChange_(def, "claims", r, { "Rental Paid By": "Self" }, owner); renamed++; });
    // Accident Claims area (Permissions): starts with the roles people have on Insurance.
    let claimsArea = "there";
    const areas = coreSheet_(CORE_CONFIG.tabs.areas);
@@ -1065,7 +1086,7 @@ function vehiclesUpgrade() {
    let removed = "kept";
    if (old && sheet.getLastRow() > 1 && sheet.getRange(2, old, sheet.getLastRow() - 1, 1).getValues().every(r => String(r[0]).trim() === "")) { sheet.deleteColumn(old); removed = "removed (it was empty)"; }
    SpreadsheetApp.flush();
-   const out = "Parts and Claims tabs ready · list values added: " + add.length + " · Accident Claims area " + claimsArea + " · old Wiper Sizes column " + (old ? removed : "not there");
+   const out = "Parts and Claims tabs ready · list values added: " + add.length + " · re-sorted: " + resorted + " · rental paid by Us→Self: " + renamed + " · Accident Claims area " + claimsArea + " · old Wiper Sizes column " + (old ? removed : "not there");
    console.log(out);
    return out;
 }

@@ -98,7 +98,12 @@
       claims: "claim", cparties: "person", cmoney: "money entry", clog: "log entry", cdocs: "document" }[t] || "entry"),
     onFormReady: (t, form) => {
       if (t === "cmoney") {
-        const sync = () => { const k = (form.querySelector('[name="Kind"]') || {}).value, f = form.querySelector('[name="Reimbursable"]'); if (f) f.closest(".field").hidden = k !== "Cost"; };
+        const sync = () => { const k = (form.querySelector('[name="Kind"]') || {}).value, f = form.querySelector('[name="Reimbursable"]'); const w = f && f.closest(".field"); if (w) w.hidden = k !== "Cost"; };
+        form.addEventListener("change", sync); sync();
+      }
+      if (t === "claims") {
+        // Recovery only matters when the repair is going through our insurance.
+        const sync = () => { const r = form.querySelector('[name="Repair Through"]'), f = form.querySelector('[name="Recovery"]'); const w = f && f.closest(".field"); if (r && w) w.hidden = r.value !== "Our insurance"; };
         form.addEventListener("change", sync); sync();
       }
       if (t !== "vehicles") return;
@@ -550,7 +555,7 @@
   }
   const SECT = {
     accident: ["Accident Date", "Accident Time", "Location", "Driver", "Description", "Damage", "Injuries", "Fault", "Police Agency", "Police Report", "Officer"],
-    insurance: ["Claim With", "Policy ID", "Our Claim Number", "Deductible", "Our Adjuster", "Our Adjuster Phone", "Our Adjuster Email", "Their Insurer", "Their Claim Number", "Their Adjuster", "Their Adjuster Phone", "Their Adjuster Email"],
+    insurance: ["Claim With", "Repair Through", "Recovery", "Policy ID", "Our Claim Number", "Deductible", "Our Adjuster", "Our Adjuster Phone", "Our Adjuster Email", "Their Insurer", "Their Claim Number", "Their Adjuster", "Their Adjuster Phone", "Their Adjuster Email"],
     repair: ["Shop", "Estimate", "Supplements", "Repair Cost", "Drop Off Date", "Expected Pickup", "Pickup Date"],
     rental: ["Rental Company", "Rental Start", "Rental End", "Rental Rate", "Rental Covered", "Rental Max Days", "Rental Paid By"],
     other: ["Follow Up Date", "Notes"]
@@ -642,7 +647,10 @@
         '<div class="body"><div class="title">' + esc(x.text) + '</div><div class="sub ' + (x.date < D().today ? "wk-over" : "") + '">' + esc((x.date < D().today ? "Overdue since " : "By ") + day(x.date)) + '</div></div></div>').join("") + '</div>') : "") +
       section("Accident", kv([["Driver", f("Driver")], ["What happened", c["Description"]], ["Damage", c["Damage"]], ["Injuries", c["Injuries"] === true ? "Yes" : ""], ["Fault", c["Fault"] !== "Unknown" ? c["Fault"] : ""],
         ["Police", [c["Police Agency"], c["Police Report"] ? "Report # " + c["Police Report"] : "", c["Officer"] ? "Officer " + c["Officer"] : ""].filter(Boolean).join(" · ")]]) || '<div class="card"><div class="empty">No details yet.</div></div>', editBtn("accident")) +
-      section("Insurance", kv([["Claim with", c["Claim With"]], ["Our policy", pol ? [carrier ? carrier["Name"] : "", pol["Policy Number"]].filter(Boolean).join(" · ") : ""], ["Carrier phone", carrier && carrier["Phone"] ? M.phoneLink(carrier["Phone"]) : "", true],
+      (c["Repair Through"] === "Our insurance" && /^(Them|Shared)$/.test(c["Fault"]) && ["Recovered", "Not needed"].indexOf(c["Recovery"]) === -1 ?
+        '<div class="card vc-note">Repair is going through our insurance, but fault is ' + (c["Fault"] === "Them" ? "theirs" : "shared") + '. Our insurer recovers it from ' + esc(c["Their Insurer"] || "their insurer") +
+        ' and our deductible should come back when they do. Recovery: <b>' + esc(c["Recovery"] || "Not started") + '</b></div>' : "") +
+      section("Insurance", kv([["Claim with", c["Claim With"]], ["Repair paid through", c["Repair Through"]], ["Recovery from their insurer", c["Repair Through"] === "Our insurance" ? c["Recovery"] : ""], ["Our policy", pol ? [carrier ? carrier["Name"] : "", pol["Policy Number"]].filter(Boolean).join(" · ") : ""], ["Carrier phone", carrier && carrier["Phone"] ? M.phoneLink(carrier["Phone"]) : "", true],
         ["Our claim #", c["Our Claim Number"]], ["Deductible", money(c["Deductible"])], ["Our adjuster", [esc(c["Our Adjuster"] || ""), ph("Our Adjuster Phone"), esc(c["Our Adjuster Email"] || "")].filter(Boolean).join(" · "), true],
         ["Their insurer", c["Their Insurer"]], ["Their claim #", c["Their Claim Number"]], ["Their adjuster", [esc(c["Their Adjuster"] || ""), ph("Their Adjuster Phone"), esc(c["Their Adjuster Email"] || "")].filter(Boolean).join(" · "), true]]) ||
         '<div class="card"><div class="empty">No insurance details yet.</div></div>', editBtn("insurance")) +
@@ -650,7 +658,7 @@
         ["Estimate", money(c["Estimate"])], ["Supplements", money(c["Supplements"])], ["Final cost", money(c["Repair Cost"])], ["Dropped off", day(c["Drop Off Date"])], ["Expected pick-up", day(c["Expected Pickup"])], ["Picked up", day(c["Pickup Date"])]]) ||
         '<div class="card"><div class="empty">No repair details yet.</div></div>', editBtn("repair")) +
       section("Rental car", kv([["Company", placeName(c["Rental Company"])], ["Dates", c["Rental Start"] ? day(c["Rental Start"]) + " – " + (c["Rental End"] ? day(c["Rental End"]) : "?") : ""], ["Daily rate", money(c["Rental Rate"])],
-        ["Covered", [c["Rental Covered"] !== "" ? M.money(c["Rental Covered"]) + "/day" : "", c["Rental Max Days"] !== "" ? "up to " + plural(Number(c["Rental Max Days"]), "day") : ""].filter(Boolean).join(", ")], ["Paid by", c["Rental Paid By"]], ["So far", rentalNote]]) ||
+        ["Covered", [c["Rental Covered"] !== "" ? M.money(c["Rental Covered"]) + "/day" : "", c["Rental Max Days"] !== "" ? "up to " + plural(Number(c["Rental Max Days"]), "day") : ""].filter(Boolean).join(", ")], ["Paid by", c["Rental Paid By"] === "Self" ? "Self (insurance isn’t covering it)" : c["Rental Paid By"]], ["So far", rentalNote]]) ||
         '<div class="card"><div class="empty">No rental.</div></div>', editBtn("rental")) +
       section("Checklist (" + ck.filter(x => items.indexOf(x) !== -1).length + " of " + items.length + ")", checkHtml) +
       section("Other parties & witnesses", partyHtml, can("cparties", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="cparties" data-id="' + esc(id) + '">+ Add</button>' : "") +
