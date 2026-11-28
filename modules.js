@@ -612,6 +612,12 @@
     return { title: "Deleted items", back: true, html: html + '<p class="hint">Deleted entries are hidden everywhere until you restore them. Permanent deletes are always written to the Change Log.</p>' };
   }
 
+  // Phone fields: tidy to (###) ###-#### when you leave the box.
+  document.addEventListener("focusout", e => {
+    const i = e.target;
+    if (i && i.matches && i.matches('.field input[type="tel"]') && i.value.trim()) i.value = phone(i.value);
+  });
+
   // Several-people pickers: keep the hidden value in step with the tick boxes.
   document.addEventListener("change", e => {
     const c = e.target;
