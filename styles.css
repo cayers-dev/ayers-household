@@ -1208,3 +1208,23 @@ a.tel-link:active { opacity: .7; }
 .hk-wk-events a b { color: var(--primary); font-weight: 600; margin-right: 4px; }
 .hk-wk-plan { margin-top: 6px; text-align: right; }
 .hk-kv em { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
+
+/* Vehicles: accident claims */
+.vc-steps { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.vc-step { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.vc-step.done { color: var(--text); }
+.vc-step.done::before { content: "✓ "; color: var(--ok); }
+.vc-step.on { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 700; }
+.vc-step.side { background: var(--danger); border-color: var(--danger); }
+.vc-check { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 14px; padding: 8px 14px; }
+.vc-money { margin-bottom: 8px; }
+.vc-docs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.vc-doc { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+.vc-doc-img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--surface-2); }
+.vc-doc .file-pdf { margin: 10px; }
+.vc-nofile { display: grid; place-items: center; color: var(--muted); }
+.vc-nofile svg { width: 36px; height: 36px; }
+.vc-doc-cap { padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; font-size: 13px; }
+.vc-doc-cap span { color: var(--muted); }
+.vc-addphotos { cursor: pointer; }
+.section-head .link-btn, .section-head .vc-addphotos { white-space: nowrap; }

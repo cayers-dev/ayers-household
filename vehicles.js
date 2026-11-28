@@ -17,7 +17,11 @@
     wrench: svg('<path d="M14.5 4.5a4 4 0 0 0-4.9 5.2L4 15.3 6.7 18l5.6-5.6a4 4 0 0 0 5.2-4.9l-2.4 2.4-2.3-.6-.6-2.3z"/>'),
     flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
     tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>'),
-    gauge: svg('<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/>')
+    gauge: svg('<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/>'),
+    claim: svg('<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
+    doc: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
+    chat: svg('<path d="M4 5h16v11H8l-4 4z"/>'),
+    people: svg('<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15 14.5a4.5 4.5 0 0 1 6 4.5"/>')
   };
 
   // ------------------------------------------------------------------
@@ -81,12 +85,22 @@
         case "odometer": return miles(r["Mileage"]) + " on " + day(r["Date"]);
         case "intervals": return actionName(r["Action ID"]) + " interval";
         case "plates": return "Plate " + r["Plate"];
+        case "claims": return "Claim · " + vName(vehicle(r["Vehicle ID"])) + " · " + day(r["Accident Date"]);
+        case "cparties": return r["Name"] + (r["Role"] ? " · " + r["Role"] : "");
+        case "cmoney": return r["Kind"] + " · " + r["Category"];
+        case "clog": return [r["Type"], r["With"]].filter(Boolean).join(" · ");
+        case "cdocs": return r["Type"] + (r["Date"] ? " · " + day(r["Date"]) : "");
         default: return ctx.refLabel(t, r);
       }
     },
     singular: t => ({ parts: "part", vehicles: "vehicle", places: "place", features: "feature", actions: "action", plates: "license plate", odometer: "odometer reading",
-      intervals: "interval", registrations: "registration", cards: "insurance card", policies: "policy", lists: "list value" }[t] || "entry"),
+      intervals: "interval", registrations: "registration", cards: "insurance card", policies: "policy", lists: "list value",
+      claims: "claim", cparties: "person", cmoney: "money entry", clog: "log entry", cdocs: "document" }[t] || "entry"),
     onFormReady: (t, form) => {
+      if (t === "cmoney") {
+        const sync = () => { const k = (form.querySelector('[name="Kind"]') || {}).value, f = form.querySelector('[name="Reimbursable"]'); if (f) f.closest(".field").hidden = k !== "Cost"; };
+        form.addEventListener("change", sync); sync();
+      }
       if (t !== "vehicles") return;
       // Sold and lease details only show when they apply.
       const fieldOf = n => { const el = form.querySelector('[name="' + n + '"]'); return el && el.closest(".field"); };
@@ -290,7 +304,8 @@
       (info ? '<span class="home-info">' + esc(info) + '</span>' : "") + '</span></a>';
     const nCur = Object.keys(D().current || {}).filter(k => { const v = vehicle(k); return v && !sold(v); }).length;
     const tiles = (see("insurance") ? tileBtn('href="#/vehicles/cards"', IC.card, "Insurance cards", plural(nCur, "current card"), "vh-cards-btn") : "") +
-      (can("visits", "add") ? tileBtn('href="#/vehicles" role="button" data-vh="new-visit"', IC.wrench, "Service entry", "Log a service visit") : "");
+      (can("visits", "add") ? tileBtn('href="#/vehicles" role="button" data-vh="new-visit"', IC.wrench, "Service entry", "Log a service visit") : "") +
+      (see("claims") ? tileBtn('href="#/vehicles/claims"', IC.claim, "Accident claims", (n => n ? plural(n, "open claim") : "None open")(rows("claims").filter(c => !claimClosed(c)).length)) : "");
     const ins = tiles ? '<div class="home-grid vh-tiles">' + tiles + '</div>' : "";
     const add = can("vehicles", "add") ? '<button class="btn" data-mod-add="vehicles">' + ICONS.plus + 'Add vehicle</button>' : "";
     const fus = see("service") ? openFollowUps() : [];
@@ -326,7 +341,7 @@
   }
 
   function tabs(vid, on) {
-    const t = [["", "Details", "vehicles"], ["service", "Service", "service"], ["insurance", "Insurance", "insurance"]].filter(x => see(x[2]));
+    const t = [["", "Details", "vehicles"], ["service", "Service", "service"], ["insurance", "Insurance", "insurance"], ["claims", "Claims", "claims"]].filter(x => see(x[2]));
     return t.length > 1 ? '<div class="segmented vh-tabs">' + t.map(x => '<button class="' + (x[0] === on ? "on" : "") + '" data-vh="tab" data-to="#/vehicles/v/' + encodeURIComponent(vid) + (x[0] ? "/" + x[0] : "") + '">' + x[1] + '</button>').join("") + '</div>' : "";
   }
   const kv = pairs => { const p = pairs.filter(x => x[1] !== "" && x[1] !== undefined && x[1] !== null); return p.length ? '<div class="card kv">' + p.map(x => '<div class="k">' + esc(x[0]) + '</div><div>' + (x[2] ? x[1] : esc(x[1])) + '</div>').join("") + '</div>' : ""; };
@@ -334,7 +349,7 @@
   function viewVehicle(vid, tab) {
     const v = vehicle(vid);
     if (!v) return { title: "Vehicle", back: true, html: '<div class="card"><div class="empty">That vehicle isn’t here any more.</div></div>' };
-    if (!tab && !see("vehicles")) tab = see("service") ? "service" : "insurance";
+    if (!tab && !see("vehicles")) tab = see("service") ? "service" : see("insurance") ? "insurance" : "claims";
     const cur = see("insurance") ? currentCard(vid) : null;
     const head = '<div class="card hero vh-hero">' + (v["Photo"] ? M.fileHtml(ctx, v["Photo"], "vh-photo") : "") +
       '<h2>' + esc(vName(v)) + '</h2><div class="meta">' + esc([v["Vehicle ID"], v["Trim"], v["Primary Driver"] ? "Driver: " + M.userName(ctx, v["Primary Driver"]) : "", sold(v) ? "Sold" : ""].filter(Boolean).join(" · ")) + '</div>' +
@@ -342,6 +357,7 @@
     let body = "";
     if (tab === "service") body = vehService(v);
     else if (tab === "insurance") body = vehInsurance(v);
+    else if (tab === "claims") body = vehClaims(v);
     else body = vehDetails(v);
     return { title: vName(v), back: true, html: head + tabs(vid, tab || "") + body };
   }
@@ -500,7 +516,8 @@
   }
 
   function viewLists() {
-    const names = ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Part"];
+    const names = ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Part"]
+      .concat(see("claims") ? ["Claim Status", "Claim Checklist", "Claim Money", "Claim Document Type", "Claim Contact Type"] : []);
     return { title: "Dropdown lists", back: true, html: '<div class="card list">' + names.map(n => '<a class="list-item" href="#/vehicles/list/' + encodeURIComponent(n) + '"><span class="thumb">' + IC.tag + '</span><div class="body"><div class="title">' + esc(n) + '</div>' +
       '<div class="sub">' + esc(listVals(n).join(", ") || "Empty") + '</div></div><span class="thumb">' + ICONS.next + '</span></a>').join("") + '</div>' };
   }
@@ -516,6 +533,135 @@
     return { title: "Service categories & actions", back: true, html: html };
   }
 
+  // ------------------------------------------------------------------
+  // Accident claims
+  // ------------------------------------------------------------------
+  const CLOSED = ["Closed", "Total loss", "Denied", "Withdrawn"];
+  const claimClosed = c => CLOSED.indexOf(c["Status"]) !== -1;
+  const claimSteps = () => ((ctx.schema("claims").fields.find(f => f.name === "Status") || {}).options || []);
+  const checkItems = () => rows("lists").filter(l => l["List"] === "Claim Checklist" && l["Active"] !== false).sort((a, b) => (Number(a["Sort"]) || 99) - (Number(b["Sort"]) || 99)).map(l => l["Value"]);
+  const checked = c => String(c["Checklist"] || "").split("|").map(x => x.trim()).filter(Boolean);
+  const money = n => n === "" || n === null || n === undefined ? "" : M.money(n);
+  // Money on a claim: costs, payments received, out of pocket, still owed to us.
+  function claimMoney(id) {
+    const ms = rows("cmoney").filter(m => m["Claim ID"] === id), sum = l => Math.round(l.reduce((a, m) => a + (Number(m["Amount"]) || 0), 0) * 100) / 100;
+    const costs = sum(ms.filter(m => m["Kind"] === "Cost")), paid = sum(ms.filter(m => m["Kind"] !== "Cost")), reimb = sum(ms.filter(m => m["Kind"] === "Cost" && m["Reimbursable"] === true));
+    return { list: ms, costs: costs, paid: paid, net: Math.round((costs - paid) * 100) / 100, owed: Math.max(0, Math.round((reimb - paid) * 100) / 100) };
+  }
+  const SECT = {
+    accident: ["Accident Date", "Accident Time", "Location", "Driver", "Description", "Damage", "Injuries", "Fault", "Police Agency", "Police Report", "Officer"],
+    insurance: ["Claim With", "Policy ID", "Our Claim Number", "Deductible", "Our Adjuster", "Our Adjuster Phone", "Our Adjuster Email", "Their Insurer", "Their Claim Number", "Their Adjuster", "Their Adjuster Phone", "Their Adjuster Email"],
+    repair: ["Shop", "Estimate", "Supplements", "Repair Cost", "Drop Off Date", "Expected Pickup", "Pickup Date"],
+    rental: ["Rental Company", "Rental Start", "Rental End", "Rental Rate", "Rental Covered", "Rental Max Days", "Rental Paid By"],
+    other: ["Follow Up Date", "Notes"]
+  };
+  // Edit one part of a claim: the form shows just that part's fields.
+  function claimForm(id, part, prefill) {
+    const show = part ? SECT[part] : SECT.accident.concat(["Status"]);
+    const all = ctx.schema("claims").fields.map(f => f.name);
+    M.recordForm(ctx, "claims", id || "", {
+      prefill: prefill, hide: all.filter(n => show.indexOf(n) === -1 && !(n === "Vehicle ID" && !id)),
+      title: id ? { accident: "Accident details", insurance: "Insurance", repair: "Repair", rental: "Rental car", other: "Follow-up & notes" }[part] : "Start an accident claim",
+      onCreated: nid => { location.hash = "#/vehicles/claim/" + encodeURIComponent(nid); }
+    });
+  }
+  function claimRow(c) {
+    const m = claimMoney(c["Claim ID"]), v = vehicle(c["Vehicle ID"]);
+    const sub = [day(c["Accident Date"]), c["Location"], c["Our Claim Number"] ? "Our # " + c["Our Claim Number"] : "", c["Their Claim Number"] ? "Their # " + c["Their Claim Number"] : "", m.owed ? M.money(m.owed) + " owed to us" : ""].filter(Boolean).join(" · ");
+    return '<a class="list-item' + (claimClosed(c) ? " dim" : "") + '" href="#/vehicles/claim/' + encodeURIComponent(c["Claim ID"]) + '"><span class="thumb">' + IC.claim + '</span><div class="body"><div class="title">' + esc(vName(v)) + '</div>' +
+      '<div class="sub">' + esc(sub) + '</div></div><span class="pill' + (claimClosed(c) ? "" : " vh-soon") + '">' + esc(c["Status"]) + '</span></a>';
+  }
+  function vehClaims(v) {
+    const cs = rows("claims").filter(c => c["Vehicle ID"] === v["Vehicle ID"]);
+    return (can("claims", "add") ? '<div class="actions" style="margin:0 0 4px"><button class="btn primary" data-vh="new-claim" data-id="' + esc(v["Vehicle ID"]) + '">' + ICONS.plus + 'Start a claim</button></div>' : "") +
+      M.sortList({ key: "vehicles:vclaims", rows: cs, rowHtml: claimRow, def: "date", tie: c => c["Accident Date"], noun: "claim", empty: "No accident claims for this vehicle.",
+        first: (a, b) => claimClosed(a) - claimClosed(b),
+        options: [{ k: "date", label: "Accident date", value: c => c["Accident Date"], dir: "desc" }, { k: "status", label: "Step", group: c => c["Status"], groupOrder: claimSteps() }] });
+  }
+  function viewClaims() {
+    const cs = rows("claims").filter(c => vehicle(c["Vehicle ID"]));
+    const html = (can("claims", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-vh="new-claim" data-id="">' + ICONS.plus + 'Start a claim</button></div>' : "") +
+      M.sortList({ key: "vehicles:claims", rows: cs, rowHtml: claimRow, def: "open", tie: c => c["Accident Date"], noun: "claim", empty: "No accident claims yet.",
+        options: [{ k: "open", label: "Open / closed", group: c => claimClosed(c) ? "Closed" : "Open", groupOrder: ["Open", "Closed"] },
+          { k: "date", label: "Accident date", value: c => c["Accident Date"], dir: "desc" }, { k: "status", label: "Step", group: c => c["Status"], groupOrder: claimSteps() },
+          { k: "vehicle", label: "Vehicle", group: c => vName(vehicle(c["Vehicle ID"])) }, { k: "owed", label: "Still owed to us", value: c => claimMoney(c["Claim ID"]).owed, dir: "desc" }],
+        subtotal: rs => { const o = rs.reduce((a, c) => a + claimMoney(c["Claim ID"]).owed, 0); return o ? M.money(o) + " owed to us" : ""; } });
+    return { title: "Accident claims", back: true, html: html };
+  }
+  function viewClaim(id) {
+    const c = byId("claims", id);
+    if (!c) return { title: "Claim", back: true, html: '<div class="card"><div class="empty">That claim isn’t here any more.</div></div>' };
+    const v = vehicle(c["Vehicle ID"]), edit = can("claims", "edit", c);
+    const steps = claimSteps(), main = steps.filter(x => CLOSED.indexOf(x) === -1 || x === "Closed"), at = main.indexOf(c["Status"]);
+    const stepper = '<div class="vc-steps">' + main.map((x, i) => '<span class="vc-step' + (i < at ? " done" : i === at ? " on" : "") + '">' + esc(x) + '</span>').join("") +
+      (main.indexOf(c["Status"]) === -1 ? '<span class="vc-step on side">' + esc(c["Status"]) + '</span>' : "") + '</div>';
+    const statusSel = edit ? '<select class="wk-status" data-vh-status="' + esc(id) + '" aria-label="Step">' + steps.map(x => '<option' + (x === c["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>' : '<span class="pill">' + esc(c["Status"]) + '</span>';
+    const pol = byId("policies", c["Policy ID"]), carrier = pol ? byId("places", pol["Carrier"]) : null;
+    const f = n => M.shownValue(ctx, ctx.schema("claims").fields.find(x => x.name === n), c[n]);
+    const ph = n => c[n] ? M.phoneLink(c[n]) : "";
+    const editBtn = part => edit ? '<button class="link-btn" data-vh="claim-edit" data-part="' + part + '" data-id="' + esc(id) + '">Edit</button>' : "";
+    const mm = claimMoney(id);
+    // Rental: days so far and what's not covered.
+    let rentalNote = "";
+    if (c["Rental Start"]) {
+      const end = c["Rental End"] && c["Rental End"] < D().today ? c["Rental End"] : D().today;
+      const days = Math.max(0, Math.round((M.parseIso(end) - M.parseIso(c["Rental Start"])) / 86400000) + 1);
+      const over = c["Rental Max Days"] !== "" && days > Number(c["Rental Max Days"]) ? days - Number(c["Rental Max Days"]) : 0;
+      const gap = c["Rental Rate"] !== "" && c["Rental Covered"] !== "" ? Math.max(0, Number(c["Rental Rate"]) - Number(c["Rental Covered"])) : 0;
+      rentalNote = plural(days, "day") + " so far" + (over ? " · " + plural(over, "day") + " past the covered limit" : "") + (gap ? " · " + M.money(gap) + "/day not covered" : "");
+    }
+    const ck = checked(c), items = checkItems();
+    const checkHtml = '<div class="card vc-check">' + items.map(x => '<label class="check"><input type="checkbox" data-vh-check="' + esc(x) + '" data-id="' + esc(id) + '"' + (ck.indexOf(x) !== -1 ? " checked" : "") + (edit ? "" : " disabled") + '> ' + esc(x) + '</label>').join("") + '</div>';
+    const parties = rows("cparties").filter(p => p["Claim ID"] === id);
+    const partyHtml = '<div class="card list">' + (parties.map(p => '<div class="list-item" role="button" tabindex="0" data-mod-edit="cparties" data-id="' + esc(p["Party ID"]) + '"><span class="thumb">' + IC.people + '</span><div class="body">' +
+      '<div class="title">' + esc(p["Name"]) + ' <span class="vh-every">' + esc(p["Role"]) + '</span></div><div class="sub">' + [p["Phone"] ? M.phoneLink(p["Phone"]) : "", esc(p["Email"] || ""), esc([p["Insurer"], p["Policy Number"] ? "Policy " + p["Policy Number"] : "", p["Claim Number"] ? "Claim " + p["Claim Number"] : ""].filter(Boolean).join(" · "))].filter(Boolean).join(" · ") + '</div>' +
+      (p["Vehicle"] || p["Plate"] ? '<div class="sub">' + esc([p["Vehicle"], p["Plate"] ? "Plate " + p["Plate"] : ""].filter(Boolean).join(" · ")) + '</div>' : "") + '</div></div>').join("") || '<div class="empty">No other parties or witnesses yet.</div>') + '</div>';
+    const moneyHtml = '<div class="card hk-kv vc-money"><div><span>Costs</span><b>' + M.money(mm.costs) + '</b></div><div><span>Received</span><b class="pos">' + M.money(mm.paid) + '</b></div>' +
+      '<div><span>Out of pocket</span><b class="' + (mm.net > 0.005 ? "neg" : "pos") + '">' + M.money(mm.net) + '</b></div><div><span>Still owed to us</span><b class="' + (mm.owed > 0.005 ? "neg" : "") + '">' + M.money(mm.owed) + '</b></div></div>' +
+      M.sortList({ key: "vehicles:cmoney", rows: mm.list, def: "date", tie: m => m["Date"], noun: "entry", empty: "No costs or payments yet.",
+        options: [{ k: "date", label: "Date", value: m => m["Date"], dir: "desc" }, { k: "kind", label: "Cost / payment", group: m => m["Kind"] }, { k: "category", label: "Category", group: m => m["Category"] }, { k: "amount", label: "Amount", value: m => Number(m["Amount"]) || 0, dir: "desc" }],
+        rowHtml: m => '<div class="list-item" role="button" tabindex="0" data-mod-edit="cmoney" data-id="' + esc(m["Money ID"]) + '"><div class="body"><div class="title">' + esc(m["Category"]) + ' <span class="vh-every">' + esc(m["Kind"] === "Cost" ? "Cost" : "Received") + '</span></div>' +
+          '<div class="sub">' + esc([day(m["Date"]), m["Who"], m["Kind"] === "Cost" && m["Reimbursable"] === true ? "to be paid back" : "", m["Notes"]].filter(Boolean).join(" · ")) + '</div></div>' +
+          '<div class="vh-cost ' + (m["Kind"] === "Cost" ? "" : "pos") + '">' + esc((m["Kind"] === "Cost" ? "" : "+") + M.money(m["Amount"])) + '</div></div>' });
+    const docs = rows("cdocs").filter(x => x["Claim ID"] === id).sort((a, b) => String(b["Date"] || b["Added At"]).localeCompare(String(a["Date"] || a["Added At"])));
+    const docHtml = docs.length ? '<div class="vc-docs">' + docs.map(x => '<div class="vc-doc">' + (x["File"] ? M.fileHtml(ctx, x["File"], "vc-doc-img") : '<div class="vc-doc-img vc-nofile">' + IC.doc + '</div>') +
+      '<div class="vc-doc-cap" role="button" tabindex="0" data-mod-edit="cdocs" data-id="' + esc(x["Document ID"]) + '"><b>' + esc(x["Type"]) + '</b><span>' + esc([day(x["Date"]), x["Notes"]].filter(Boolean).join(" · ")) + '</span></div></div>').join("") + '</div>'
+      : '<div class="card"><div class="empty">No photos or documents yet.</div></div>';
+    const log = rows("clog").filter(l => l["Claim ID"] === id).sort((a, b) => String(b["When"]).localeCompare(String(a["When"])));
+    const fus = [];
+    if (c["Follow Up Date"] && c["Follow Up Done"] !== true) fus.push({ table: "claims", id: id, date: c["Follow Up Date"], text: "Follow up on the claim" });
+    log.filter(l => l["Follow Up Date"] && l["Follow Up Done"] !== true).forEach(l => fus.push({ table: "clog", id: l["Log ID"], date: l["Follow Up Date"], text: "Follow up: " + String(l["Summary"] || "").slice(0, 60) }));
+    fus.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const logHtml = '<div class="card list">' + (log.map(l => '<div class="list-item" role="button" tabindex="0" data-mod-edit="clog" data-id="' + esc(l["Log ID"]) + '"><span class="thumb">' + IC.chat + '</span><div class="body">' +
+      '<div class="title">' + esc([l["Type"], l["With"]].filter(Boolean).join(" · ")) + '</div><div class="sub">' + esc(M.fmtDayTime(l["When"])) + '</div>' +
+      '<div class="sub wk-sum">' + esc(l["Summary"] || "") + '</div>' + (l["Follow Up Date"] ? '<div class="sub">' + esc("Follow up " + day(l["Follow Up Date"]) + (l["Follow Up Done"] === true ? " (done)" : "")) + '</div>' : "") +
+      (l["Files"] ? '<div class="sub">📎 file attached</div>' : "") + '</div></div>').join("") || '<div class="empty">Nothing logged yet.</div>') + '</div>';
+    const html = '<div class="card hero"><h2>' + esc(vName(v)) + '</h2><div class="meta">' + esc([c["Claim ID"], "Accident " + day(c["Accident Date"]) + (c["Accident Time"] ? " " + M.fmtTime("T" + c["Accident Time"]) : ""), c["Location"], c["Closed Date"] ? "Closed " + day(c["Closed Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+        '<div class="actions">' + statusSel + '</div>' + stepper + '</div>' +
+      (fus.length ? section("Follow-ups", '<div class="card list">' + fus.map(x => '<div class="list-item">' + (edit ? '<button class="sh-check" data-vh="claim-fu" data-table="' + x.table + '" data-id="' + esc(x.id) + '" aria-label="Mark done"></button>' : "") +
+        '<div class="body"><div class="title">' + esc(x.text) + '</div><div class="sub ' + (x.date < D().today ? "wk-over" : "") + '">' + esc((x.date < D().today ? "Overdue since " : "By ") + day(x.date)) + '</div></div></div>').join("") + '</div>') : "") +
+      section("Accident", kv([["Driver", f("Driver")], ["What happened", c["Description"]], ["Damage", c["Damage"]], ["Injuries", c["Injuries"] === true ? "Yes" : ""], ["Fault", c["Fault"] !== "Unknown" ? c["Fault"] : ""],
+        ["Police", [c["Police Agency"], c["Police Report"] ? "Report # " + c["Police Report"] : "", c["Officer"] ? "Officer " + c["Officer"] : ""].filter(Boolean).join(" · ")]]) || '<div class="card"><div class="empty">No details yet.</div></div>', editBtn("accident")) +
+      section("Insurance", kv([["Claim with", c["Claim With"]], ["Our policy", pol ? [carrier ? carrier["Name"] : "", pol["Policy Number"]].filter(Boolean).join(" · ") : ""], ["Carrier phone", carrier && carrier["Phone"] ? M.phoneLink(carrier["Phone"]) : "", true],
+        ["Our claim #", c["Our Claim Number"]], ["Deductible", money(c["Deductible"])], ["Our adjuster", [esc(c["Our Adjuster"] || ""), ph("Our Adjuster Phone"), esc(c["Our Adjuster Email"] || "")].filter(Boolean).join(" · "), true],
+        ["Their insurer", c["Their Insurer"]], ["Their claim #", c["Their Claim Number"]], ["Their adjuster", [esc(c["Their Adjuster"] || ""), ph("Their Adjuster Phone"), esc(c["Their Adjuster Email"] || "")].filter(Boolean).join(" · "), true]]) ||
+        '<div class="card"><div class="empty">No insurance details yet.</div></div>', editBtn("insurance")) +
+      section("Repair", kv([["Body shop", placeName(c["Shop"])], ["Shop phone", byId("places", c["Shop"]) && byId("places", c["Shop"])["Phone"] ? M.phoneLink(byId("places", c["Shop"])["Phone"]) : "", true],
+        ["Estimate", money(c["Estimate"])], ["Supplements", money(c["Supplements"])], ["Final cost", money(c["Repair Cost"])], ["Dropped off", day(c["Drop Off Date"])], ["Expected pick-up", day(c["Expected Pickup"])], ["Picked up", day(c["Pickup Date"])]]) ||
+        '<div class="card"><div class="empty">No repair details yet.</div></div>', editBtn("repair")) +
+      section("Rental car", kv([["Company", placeName(c["Rental Company"])], ["Dates", c["Rental Start"] ? day(c["Rental Start"]) + " – " + (c["Rental End"] ? day(c["Rental End"]) : "?") : ""], ["Daily rate", money(c["Rental Rate"])],
+        ["Covered", [c["Rental Covered"] !== "" ? M.money(c["Rental Covered"]) + "/day" : "", c["Rental Max Days"] !== "" ? "up to " + plural(Number(c["Rental Max Days"]), "day") : ""].filter(Boolean).join(", ")], ["Paid by", c["Rental Paid By"]], ["So far", rentalNote]]) ||
+        '<div class="card"><div class="empty">No rental.</div></div>', editBtn("rental")) +
+      section("Checklist (" + ck.filter(x => items.indexOf(x) !== -1).length + " of " + items.length + ")", checkHtml) +
+      section("Other parties & witnesses", partyHtml, can("cparties", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="cparties" data-id="' + esc(id) + '">+ Add</button>' : "") +
+      section("Money", moneyHtml, can("cmoney", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="cmoney" data-id="' + esc(id) + '">+ Add</button>' : "") +
+      section("Photos & documents", docHtml, can("cdocs", "add") && edit ? '<label class="link-btn vc-addphotos">+ Photos<input type="file" accept="image/*" multiple data-vh-photos="' + esc(id) + '" hidden></label> <button class="link-btn" data-vh="claim-add" data-table="cdocs" data-id="' + esc(id) + '">+ Document</button>' : "") +
+      section("Communication log", logHtml, can("clog", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="clog" data-id="' + esc(id) + '">+ Log</button>' : "") +
+      section("Follow-up & notes", kv([["Next follow-up", day(c["Follow Up Date"]) + (c["Follow Up Done"] === true ? " (done)" : "")], ["Notes", c["Notes"]]]) || '<div class="card"><div class="empty">No follow-up set.</div></div>', editBtn("other")) +
+      (can("claims", "delete", c) ? '<div class="danger-zone"><button class="btn danger" data-vh="claim-delete" data-id="' + esc(id) + '">Delete claim</button></div>' : "");
+    return { title: "Accident claim", back: true, html: html };
+  }
+
   function view(args) {
     M.current = ctx;
     if (vh.error) return { title: "Vehicles", back: true, html: '<div class="card"><div class="empty">' + esc(vh.error) + '</div></div><div class="actions"><button class="btn" data-vh="retry">Try again</button></div>' };
@@ -528,6 +674,8 @@
       case "visit": return viewVisit(args[1]);
       case "cards": return viewCards();
       case "card": return viewCard(args[1]);
+      case "claims": return viewClaims();
+      case "claim": return viewClaim(args[1]);
       case "places": return M.listView(ctx, { table: "places", title: "Places", label: r => r["Name"], sorts: [{ k: "type", label: "Type", group: r => r["Type"] }], subHtml: r => [esc(r["Type"] || ""), r["Phone"] ? M.phoneLink(r["Phone"]) : "", esc(r["Address"] || "")].filter(Boolean).join(" · ") });
       case "features": return M.listView(ctx, { table: "features", title: "Features", label: r => r["Feature"], sub: r => r["Kind"] === "Value" ? "Value" : "" });
       case "actions": return viewActions();
@@ -537,6 +685,30 @@
       default: return viewHome();
     }
   }
+  // Claims: step dropdown, checklist ticks, several photos at once (one document each).
+  document.addEventListener("change", async e => {
+    const t = e.target;
+    if (!t || !t.dataset || C.parseRoute().name !== "vehicles") return;
+    if (t.dataset.vhStatus) {
+      try { await ctx.save("modUpdate", { table: "claims", id: t.dataset.vhStatus, values: { "Status": t.value } }, "Step: " + t.value); } catch (err) { toast(err.message, true); C.render(); }
+    }
+    if (t.dataset.vhCheck) {
+      try { await ctx.save("vehicles.claimCheck", { id: t.dataset.id, item: t.dataset.vhCheck, done: t.checked }, t.checked ? "Checked" : "Unchecked"); } catch (err) { toast(err.message, true); C.render(); }
+    }
+    if (t.dataset.vhPhotos && t.files && t.files.length) {
+      const files = Array.from(t.files), claimId = t.dataset.vhPhotos;
+      t.value = "";
+      let n = 0;
+      for (const file of files) {
+        try {
+          const r = await ctx.save("modAdd", { table: "cdocs", values: { "Claim ID": claimId, "Type": "Damage photo", "Date": M.isoDay(new Date()) } }, "Adding photo " + (n + 1) + " of " + files.length + "…");
+          await M.uploadFile(ctx, "cdocs", r.id, "File", file);
+          n++;
+        } catch (err) { toast(err.message, true); break; }
+      }
+      if (n) { toast(plural(n, "photo") + " added"); C.render(); }
+    }
+  });
   C.registerModule("vehicles", view, () => { vh.data = null; vh.loading = false; M.clearDeleted("vehicles"); });
 
   // ------------------------------------------------------------------
@@ -550,6 +722,22 @@
     const d = el.dataset;
     switch (d.vh) {
       case "retry": vh.error = ""; C.render(); break;
+      case "new-claim": { const vid = d.id || (rows("vehicles").filter(x => !sold(x))[0] || {})["Vehicle ID"] || ""; claimForm("", "", { "Vehicle ID": vid, "Accident Date": M.isoDay(new Date()), "Status": "Accident" }); break; }
+      case "claim-edit": claimForm(d.id, d.part); break;
+      case "claim-add": {
+        const now = new Date(), stamp = M.isoDay(now) + "T" + String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+        const pre = { cparties: {}, cmoney: { "Date": M.isoDay(now) }, cdocs: { "Date": M.isoDay(now) }, clog: { "When": stamp } }[d.table] || {};
+        M.recordForm(ctx, d.table, "", { prefill: Object.assign({ "Claim ID": d.id }, pre), hide: ["Claim ID"], title: { cparties: "Add person", cmoney: "Add cost or payment", cdocs: "Add document", clog: "Log a call, email or note" }[d.table] });
+        break;
+      }
+      case "claim-fu":
+        try { await ctx.save("vehicles.claimFollowUp", { table: d.table, id: d.id, done: true }, "Follow-up done"); } catch (err) { toast(err.message, true); }
+        break;
+      case "claim-delete": {
+        if (!(await M.confirmSheet({ title: "Delete claim?", message: "Delete this accident claim? An admin can bring it back.", submitLabel: "Delete", danger: true }))) return;
+        try { await ctx.save("modDelete", { table: "claims", id: d.id }, "Deleted"); location.hash = "#/vehicles/claims"; } catch (err) { toast(err.message, true); }
+        break;
+      }
       case "tab": location.replace(d.to); break;
       case "features": featuresForm(d.id); break;
       case "new-visit": e.preventDefault(); visitForm("", {}); break;
