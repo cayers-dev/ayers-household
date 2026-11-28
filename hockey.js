@@ -200,7 +200,7 @@
     const player = (D().users || []).find(u => u.id === D().settings.playerId);
     return '<a class="card hk-week" href="#/hockey/weeks">' +
       '<div class="hk-week-head"><b>' + (player ? esc(player.name.split(" ")[0]) + "’s week" : "This week") + '</b><span class="meta">Week ' + w.n + ' of ' + D().weeks.length + ' · ' + esc(weekRange(w)) + '</span></div>' +
-      '<div class="hk-big ' + (left > 0 ? "" : "pos") + '">' + (left > 0 ? money(left) + '<span> to go</span>' : 'On track<span> this week</span>') + '</div>' +
+      '<div class="hk-big ' + (left > 0 ? "" : "pos") + '">' + (left > 0 ? money(left) + '<span> to go</span>' : w.remaining < -0.005 ? money(-w.remaining) + '<span> over this week’s target</span>' : 'On track<span> this week</span>') + '</div>' +
       '<div class="hk-kv">' +
         '<div><span>Week’s target</span><b>' + money(w.target) + '</b>' + (w.pastDue ? '<em>incl. ' + money((season() || {})["Past Due Extra"]) + ' past-due extra</em>' : "") + '</div>' +
         '<div><span>Earned this week</span><b>' + money(w.weeklyEarned) + '</b></div>' +
@@ -424,6 +424,27 @@
     return { title: "Monthly totals", back: true, html: html, keepScroll: true };
   }
 
+  // A coming week: what it will require (from expenses so far), what's needed by its end, chores
+  // planned and events scheduled that week.
+  function futureBody(w) {
+    const d = D();
+    const sofar = d.weeks.filter(x => x.state !== "future").slice(-1)[0];
+    const earned = sofar ? sofar.earned : 0;
+    const inWeek = x => x >= w.start && x <= w.end;
+    const plans = (d.plan || []).filter(p => inWeek(String(p["Date"]).slice(0, 10)) && p["Status"] !== "Done");
+    const planAmt = plans.reduce((x, p) => x + (Number((choreById(p["Chore ID"]) || {})["Amount"]) || 0), 0);
+    const evs = (d.events || []).filter(e => inWeek(String(e["Start"]).slice(0, 10))).sort((a, b) => String(a["Start"]).localeCompare(String(b["Start"])));
+    return '<div class="hk-kv">' +
+      '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate</em></div>' +
+      '<div><span>Total required by then</span><b>' + money(w.required) + '</b></div>' +
+      '<div><span>Earned to date</span><b>' + money(earned) + '</b></div>' +
+      '<div><span>Needed by week’s end</span><b class="' + (w.required - earned > 0.005 ? "neg" : "pos") + '">' + money(Math.max(0, w.required - earned)) + '</b></div>' +
+      (d.plan ? '<div><span>Chores planned</span><b>' + money(planAmt) + '</b><em>' + plural(plans.length, "chore") + '</em></div>' : "") +
+      '</div>' +
+      (evs.length ? '<div class="hk-wk-events">' + evs.map(e => '<a href="#/hockey/event/' + encodeURIComponent(e["Event ID"]) + '"><b>' + esc(fmtDay(e["Start"], { month: undefined, day: undefined })) + (fmtTime(e["Start"]) ? " " + esc(fmtTime(e["Start"])) : "") + '</b> ' + esc(ctx.title("events", e)) + '</a>').join("") + '</div>' : "") +
+      (d.plan && can("earnings", "add") ? '<div class="hk-wk-plan"><a class="link-btn" href="#/hockey/plan/' + w.start.slice(0, 7) + '">Plan chores</a></div>' : "");
+  }
+
   function viewWeeks() {
     const d = D();
     if (!d.status) return noAccess("Weekly totals");
@@ -432,11 +453,11 @@
     const card = w => '<div class="card hk-wk ' + w.state + (w.state === "current" ? " now" : "") + '" id="wk-' + w.start + '">' +
       '<div class="hk-wk-head"><b>Week ' + w.n + '</b><span class="meta">' + esc(weekRange(w)) + '</span><span class="hk-pills">' + metPill(w) +
         (w.consequenceWeek ? pill("Consequence week", "bad") : "") + '</span></div>' +
-      (w.state === "future" ? '<div class="hk-kv"><div><span>Required so far</span><b>' + money(w.weeklyRequired) + '</b></div><div><span>Expenses so far</span><b>' + money(w.totalExp) + '</b></div></div>' :
+      (w.state === "future" ? futureBody(w) :
       '<div class="hk-kv">' +
         '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b></div>' +
         '<div><span>Week earned</span><b>' + money(w.weeklyEarned) + '</b></div>' +
-        '<div><span>' + (w.state === "current" ? "Still to earn" : w.remaining > 0.005 ? "Short of target" : "Over target") + '</span><b class="' + (w.remaining > 0.005 ? "neg" : "pos") + '">' + money(w.state === "current" ? Math.max(0, w.remaining) : Math.abs(w.remaining)) + '</b>' + (w.pastDue ? '<em>target incl. past-due extra</em>' : "") + '</div>' +
+        '<div><span>' + (w.remaining > 0.005 ? (w.state === "current" ? "Still to earn" : "Short of target") : "Over target") + '</span><b class="' + (w.remaining > 0.005 ? "neg" : "pos") + '">' + money(Math.abs(w.remaining)) + '</b>' + (w.pastDue ? '<em>target incl. past-due extra</em>' : "") + '</div>' +
         '<div><span>Total required</span><b>' + money(w.required) + '</b></div>' +
         '<div><span>Total earned</span><b>' + money(w.earned) + '</b></div>' +
         '<div><span>Difference</span><b class="' + (w.diff < -0.005 ? "neg" : "pos") + '">' + money(w.diff) + '</b></div>' +
@@ -447,10 +468,14 @@
     const cur = d.weeks.filter(w => w.state === "current");
     const done = d.weeks.filter(w => w.state === "done").reverse();
     const future = d.weeks.filter(w => w.state === "future");
+    const shownFuture = hk.showFuture ? future : future.slice(0, 4);
+    const comingHtml = future.length ? section("Coming weeks", shownFuture.map(card).join("") +
+      (future.length > shownFuture.length ? '<button class="btn" data-hk="show-future">Show all ' + plural(future.length, "coming week") + '</button>' : "") +
+      '<p class="hint">Coming weeks’ required amounts are worked out from the expenses entered so far, so they change as new expenses come in.</p>') : "";
     const html = seasonPicker() + consequencesCard() +
       (cur.length ? section("This week", cur.map(card).join("")) : "") +
+      comingHtml +
       (done.length ? section("Past weeks", done.map(card).join("")) : "") +
-      (future.length ? section("Coming weeks", hk.showFuture ? future.map(card).join("") : '<button class="btn" data-hk="show-future">Show ' + plural(future.length, "coming week") + '</button>') : "") +
       '<p class="hint">Each week’s required amount is ' + esc((season() || {})["Share %"]) + '% of billable expenses received so far, minus what earlier weeks already required, spread over the weeks left. ' + (d.status.consequencesOff ? "Consequences are turned off for this season (Lists & settings ▸ Seasons)." : "Excluded weeks still count toward the totals but not toward consequences.") + '</p>';
     return { title: "Weekly totals", back: true, html: html, keepScroll: true };
   }
