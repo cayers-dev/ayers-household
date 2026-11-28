@@ -228,8 +228,11 @@
     $$("img[data-file-id]", root || document).forEach(img => {
       const id = img.dataset.fileId, c = fileCache[id];
       if (c && c.url) { if (img.getAttribute("src") !== c.url) img.src = c.url; return; }
-      if (c) return;
-      fileCache[id] = { loading: true };
+      // A photo that didn't load is tried again after a few seconds (up to 4 times).
+      if (c && !(c.error && c.tries < 4 && Date.now() - c.at > 8000)) return;
+      const tries = c ? c.tries : 0;
+      img.classList.remove("file-missing");
+      fileCache[id] = { loading: true, tries: tries + 1 };
       C.api(img.dataset.fileMod + ".file", { fileId: id }).then(r => {
         const bin = atob(r.file.data), arr = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -237,12 +240,17 @@
         fileCache[id] = { url: url, mime: r.file.mimeType, name: r.file.name };
         if (r.file.mimeType === "application/pdf") C.render();
         else $$('img[data-file-id="' + id + '"]').forEach(x => { x.src = url; });
-      }).catch(() => { fileCache[id] = { error: true }; $$('img[data-file-id="' + id + '"]').forEach(x => x.classList.add("file-missing")); });
+      }).catch(() => {
+        fileCache[id] = { error: true, tries: tries + 1, at: Date.now() };
+        $$('img[data-file-id="' + id + '"]').forEach(x => x.classList.add("file-missing"));
+        setTimeout(() => hydrateFiles(), 9000);
+      });
     });
   }
   new MutationObserver(() => hydrateFiles()).observe(document.documentElement, { childList: true, subtree: true });
   function openFile(id) {
     const c = fileCache[id];
+    if (c && c.error) { delete fileCache[id]; hydrateFiles(); toast("Loading that file again…"); return; }
     if (!c || !c.url) { toast("Still loading, try again in a moment."); return; }
     if (c.mime === "application/pdf") { window.open(c.url, "_blank"); return; }
     const v = document.createElement("div");
@@ -654,6 +662,6 @@
     userName: userName, userLabel: userLabel, phone: phone, phoneLink: phoneLink,
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
-    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, photosToPdf: photosToPdf, wireAddNew: wireAddNew, shownValue: shownValue
+    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, shownValue: shownValue
   };
 })();

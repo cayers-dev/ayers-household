@@ -629,7 +629,7 @@
           '<div class="sub">' + esc([day(m["Date"]), m["Who"], m["Kind"] === "Cost" && m["Reimbursable"] === true ? "to be paid back" : "", m["Notes"]].filter(Boolean).join(" · ")) + '</div></div>' +
           '<div class="vh-cost ' + (m["Kind"] === "Cost" ? "" : "pos") + '">' + esc((m["Kind"] === "Cost" ? "" : "+") + M.money(m["Amount"])) + '</div></div>' });
     const docs = rows("cdocs").filter(x => x["Claim ID"] === id).sort((a, b) => String(b["Date"] || b["Added At"]).localeCompare(String(a["Date"] || a["Added At"])));
-    const docHtml = docs.length ? '<div class="vc-docs">' + docs.map(x => '<div class="vc-doc">' + (x["File"] ? M.fileHtml(ctx, x["File"], "vc-doc-img") : '<div class="vc-doc-img vc-nofile">' + IC.doc + '</div>') +
+    const docHtml = docs.length ? '<div class="vc-docs">' + docs.map(x => '<div class="vc-doc">' + (x["File"] ? M.fileHtml(ctx, x["File"], "vc-doc-img") : edit ? '<label class="vc-doc-img vc-nofile">' + IC.doc + '<span>No file yet – tap to add</span><input type="file" accept="image/*,application/pdf" data-vh-docfile="' + esc(x["Document ID"]) + '" hidden></label>' : '<div class="vc-doc-img vc-nofile">' + IC.doc + '</div>') +
       '<div class="vc-doc-cap" role="button" tabindex="0" data-mod-edit="cdocs" data-id="' + esc(x["Document ID"]) + '"><b>' + esc(x["Type"]) + '</b><span>' + esc([day(x["Date"]), x["Notes"]].filter(Boolean).join(" · ")) + '</span></div></div>').join("") + '</div>'
       : '<div class="card"><div class="empty">No photos or documents yet.</div></div>';
     const log = rows("clog").filter(l => l["Claim ID"] === id).sort((a, b) => String(b["When"]).localeCompare(String(a["When"])));
@@ -704,19 +704,65 @@
       try { await ctx.save("vehicles.claimCheck", { id: t.dataset.id, item: t.dataset.vhCheck, done: t.checked }, t.checked ? "Checked" : "Unchecked"); } catch (err) { toast(err.message, true); C.render(); }
     }
     if (t.dataset.vhPhotos && t.files && t.files.length) {
-      const files = Array.from(t.files), claimId = t.dataset.vhPhotos;
+      const files = Array.from(t.files);
+      claimPhotos(t.dataset.vhPhotos, files).finally(() => { t.value = ""; });
+    }
+    if (t.dataset.vhDocfile && t.files && t.files.length) {
+      const file = t.files[0];
+      try { await M.uploadFile(ctx, "cdocs", t.dataset.vhDocfile, "File", file); } catch (err) { toast(err.message, true); }
       t.value = "";
-      let n = 0;
-      for (const file of files) {
-        try {
-          const r = await ctx.save("modAdd", { table: "cdocs", values: { "Claim ID": claimId, "Type": "Damage photo", "Date": M.isoDay(new Date()) } }, "Adding photo " + (n + 1) + " of " + files.length + "…");
-          await M.uploadFile(ctx, "cdocs", r.id, "File", file);
-          n++;
-        } catch (err) { toast(err.message, true); break; }
-      }
-      if (n) { toast(plural(n, "photo") + " added"); C.render(); }
     }
   });
+  // Several photos at once. Every photo is read and shrunk first (phones can lose access to
+  // picked photos part-way through), then each becomes its own document. A failed step is
+  // tried again; one photo that won't go doesn't stop the rest. Data reloads once at the end.
+  let uploading = false;
+  async function claimPhotos(claimId, files) {
+    if (uploading) { toast("Photos are still uploading – wait for them to finish.", true); return; }
+    uploading = true;
+    const bar = document.createElement("div");
+    bar.className = "vc-upload"; bar.setAttribute("role", "status");
+    document.body.appendChild(bar);
+    const say = s => { bar.textContent = s; };
+    let lock = null;
+    try { lock = navigator.wakeLock ? await navigator.wakeLock.request("screen") : null; } catch (e) { lock = null; }
+    const visible = () => document.visibilityState === "visible" ? Promise.resolve() :
+      new Promise(r => { const f = () => { if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", f); r(); } }; document.addEventListener("visibilitychange", f); });
+    const attempt = async fn => {
+      for (let i = 0; ; i++) {
+        await visible();
+        try { return await fn(); }
+        catch (err) { if (i >= 2 || ["AUTH", "FORBIDDEN", "NOT_ALLOWED", "INVALID"].indexOf(err.code) !== -1) throw err; await new Promise(r => setTimeout(r, 1500 * (i + 1))); }
+      }
+    };
+    const ready = [], failed = [];
+    let added = 0, lastErr = "";
+    try {
+      for (let i = 0; i < files.length; i++) {
+        say("Getting photo " + (i + 1) + " of " + files.length + " ready…");
+        try { ready.push(await M.prepareFile(files[i])); } catch (err) { failed.push(files[i].name || "photo " + (i + 1)); lastErr = err.message; }
+      }
+      for (let i = 0; i < ready.length; i++) {
+        say("Uploading photo " + (i + 1) + " of " + ready.length + " – keep the app open");
+        let docId = "";
+        try {
+          docId = (await attempt(() => C.api("modAdd", { module: "vehicles", table: "cdocs", values: { "Claim ID": claimId, "Type": "Damage photo", "Date": M.isoDay(new Date()) } }))).id;
+          await attempt(() => C.api("vehicles.upload", { module: "vehicles", table: "cdocs", id: docId, field: "File", file: ready[i] }));
+          added++;
+        } catch (err) { failed.push(ready[i].name || "photo " + (i + 1)); lastErr = err.message; }
+      }
+    } finally {
+      say("Finishing up…");
+      try { await ctx.reload(); } catch (e) { /* shown on the next screen */ }
+      bar.remove();
+      if (lock) try { lock.release(); } catch (e) { /* ignore */ }
+      uploading = false;
+      C.render();
+    }
+    if (!failed.length) toast(plural(added, "photo") + " added");
+    else toast(added + " of " + files.length + " photos added. " + plural(failed.length, "photo") + " didn't upload" + (lastErr ? " (" + lastErr + ")" : "") +
+      ". Tap “+ Photos” to add " + (failed.length === 1 ? "it" : "them") + " again" + (ready.length > added ? "; a tile that says “No file yet” can take its photo too." : "."), true);
+  }
   C.registerModule("vehicles", view, () => { vh.data = null; vh.loading = false; M.clearDeleted("vehicles"); });
 
   // ------------------------------------------------------------------

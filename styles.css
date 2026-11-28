@@ -1229,3 +1229,5 @@ a.tel-link:active { opacity: .7; }
 .vc-addphotos { cursor: pointer; }
 .section-head .link-btn, .section-head .vc-addphotos { white-space: nowrap; }
 .vc-note { padding: 10px 14px; margin: 10px 0 0; border-left: 4px solid var(--warn, #c98a00); font-size: 14px; }
+.vc-upload { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 60; background: var(--text); color: var(--surface); padding: 10px 16px; border-radius: 999px; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.2); max-width: 92vw; text-align: center; }
+label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px; padding: 8px; }

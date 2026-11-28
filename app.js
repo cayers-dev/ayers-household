@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "43";
+  const APP_VERSION = "44";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -51,7 +51,7 @@
     el.textContent = msg;
     el.className = "show" + (isError ? " error" : "");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.className = ""; }, isError ? 4500 : 2200);
+    toastTimer = setTimeout(() => { el.className = ""; }, isError ? Math.min(12000, Math.max(4500, String(msg).length * 60)) : 2200);
   }
 
   // ------------------------------------------------------------------
