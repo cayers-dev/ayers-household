@@ -37,7 +37,16 @@ const FIN_KINDS = {
    bills:  { items: "bills",  entries: "entries",  id: "Bill ID",   paid: "Paid",     open: "Due" },
    income: { items: "income", entries: "deposits", id: "Income ID", paid: "Received", open: "Expected" }
 };
-const FIN_SCHEDULE_FIELDS = ["Frequency", "Every N Months", "Start Date", "Second Day", "End Date"];
+const FIN_SCHEDULE_FIELDS = ["Frequency", "Every N Months", "Start Date", "Second Day", "End Date", "Skip Months"];
+const FIN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "Jun, Dec" -> [6, 12]: months with no payment (e.g. pay 5 months, get 6 months of insurance).
+function finSkipMonths_(it) {
+   const low = FIN_MONTHS.map(m => m.toLowerCase());
+   return String(it["Skip Months"] || "").split(/[,;\s]+/).map(x => {
+      if (/^\d{1,2}$/.test(x)) return +x >= 1 && +x <= 12 ? +x : 0;
+      return low.indexOf(x.slice(0, 3).toLowerCase()) + 1;
+   }).filter(n => n > 0);
+}
 
 function financialDef_() {
    // Bills are due; income is received (same fields, its own words).
@@ -47,7 +56,9 @@ function financialDef_() {
       { name: "Every N Months", type: "number", hint: "Only for “Every N months”" },
       { name: "Start Date", label: "First " + noun + " Date", type: "date", required: true, hint: "Sets the day it's " + word + " each time (e.g. the 15th)." },
       { name: "Second Day", label: "Second " + noun + " Day", type: "number", hint: "Only for “Twice a month”, e.g. 15" },
-      { name: "End Date", label: word === "received" ? "Ends after (final payment)" : "Last " + noun + " Date", type: "date", hint: "Blank = keeps going" }
+      { name: "End Date", label: word === "received" ? "Ends after (final payment)" : "Last " + noun + " Date", type: "date", hint: "Blank = keeps going" },
+      { name: "Skip Months", label: word === "received" ? "Months with no payment" : "Months not paid", type: "text", asText: true,
+        hint: word === "received" ? "Months nothing comes in, e.g. summer" : "e.g. auto insurance paid 5 months for 6 months of coverage" }
    ];
    const entryFields = (ref, refLabel, statuses, dateLabel, paidLabel) => [
       { name: ref, label: refLabel, type: "ref", ref: ref === "Bill ID" ? "bills" : "income", required: true },
@@ -277,6 +288,10 @@ function finStepMonths_(it) {
 }
 // How many times a month it comes round (for loan payments and the plan contribution).
 function finPerMonth_(it) {
+   const n = finSkipMonths_(it).length;
+   return finPerMonthBase_(it) * (12 - n) / 12;
+}
+function finPerMonthBase_(it) {
    switch (it["Frequency"]) {
       case "Weekly": return 52 / 12;
       case "Every 2 weeks": return 26 / 12;
@@ -293,7 +308,8 @@ function finEach_(it, fn) {
    if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return;
    const end = finIso_(it["End Date"]) || "9999-12-31";
    const f = it["Frequency"];
-   const go = d => d <= end && fn(d) !== false;
+   const skip = finSkipMonths_(it);
+   const go = d => d <= end && (skip.indexOf(+d.slice(5, 7)) !== -1 || fn(d) !== false);
    if (f === "One-time") { go(start); return; }
    if (f === "Weekly" || f === "Every 2 weeks") {
       const step = f === "Weekly" ? 7 : 14;
@@ -530,6 +546,12 @@ function finBeforeSave_(tableKey, values, before, user, req) {
          if (!(d2 >= 1 && d2 <= 31 && d2 === Math.round(d2))) throw coreError_("INVALID", "Twice a month: enter the second " + word + " day (1–31).");
          if (d2 === d1) throw coreError_("INVALID", "The second " + word + " day is the same as the first one's day.");
       } else if ("Second Day" in values) values["Second Day"] = "";
+      if ("Skip Months" in values && values["Skip Months"] !== "") {
+         const sk = finSkipMonths_(values).filter((m, i, a) => a.indexOf(m) === i).sort((a, b) => a - b);
+         if (!sk.length) throw coreError_("INVALID", "Months not paid: use month names like Jun, Dec.");
+         if (sk.length >= 12) throw coreError_("INVALID", "Every month can't be skipped. Set a last date instead.");
+         values["Skip Months"] = sk.map(m => FIN_MONTHS[m - 1]).join(", ");
+      }
       if (merged["End Date"] && merged["Start Date"] && finIso_(merged["End Date"]) < finIso_(merged["Start Date"])) throw coreError_("INVALID", tableKey === "income" ? "The final payment date is before the first received date." : "The last due date is before the first due date.");
       if (tableKey === "bills" && "Reminder Days" in values && values["Reminder Days"] !== "") {
          const d = Number(values["Reminder Days"]);

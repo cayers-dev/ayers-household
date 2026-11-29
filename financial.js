@@ -52,7 +52,12 @@
   const itemOf = (K, e) => byId(K.items, e[K.id]);
   const entriesOf = (K, id) => rows(K.entries).filter(e => e[K.id] === id);
 
+  const skipMonths = it => String(it["Skip Months"] || "").split(/[,;\s]+/).map(x => MONTHS.map(m => m.toLowerCase()).indexOf(x.slice(0, 3).toLowerCase()) + 1).filter(n => n > 0);
   function freqText(it) {
+    const sk = skipMonths(it);
+    return freqBase(it) + (sk.length ? " (not " + sk.map(m => MONTHS[m - 1]).join(", ") + ")" : "");
+  }
+  function freqBase(it) {
     const s = String(it["Start Date"] || ""), d = +s.slice(8, 10);
     const wd = M.parseIso(s) ? M.parseIso(s).toLocaleDateString(undefined, { weekday: "short" }) : "";
     switch (it["Frequency"]) {
@@ -210,8 +215,23 @@
             mf.querySelector(".fin-lwd-day").textContent = "First one: " + M.fmtDay(start.value, { year: "numeric" });
           });
         }
+        // Months not paid: a tick for each month instead of typing.
+        const skipIn = form.querySelector('input[name="Skip Months"]');
+        if (skipIn && !skipIn.disabled) {
+          skipIn.type = "hidden";
+          const have = skipMonths({ "Skip Months": skipIn.value });
+          skipIn.insertAdjacentHTML("afterend", '<div class="fin-months" role="group" aria-label="' + esc(t === "income" ? "Months with no payment" : "Months not paid") + '">' +
+            MONTHS.map((m, i) => '<label class="fin-month"><input type="checkbox" value="' + m + '"' + (have.indexOf(i + 1) !== -1 ? " checked" : "") + '><span>' + m + '</span></label>').join("") + '</div>');
+          const box = skipIn.nextElementSibling;
+          box.addEventListener("change", e => {
+            e.stopPropagation();
+            skipIn.value = Array.from(box.querySelectorAll("input:checked")).map(x => x.value).join(", ");
+            skipIn.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+        }
         const sync = () => {
           const f = (form.querySelector('[name="Frequency"]') || {}).value;
+          const sk = fieldOf("Skip Months"); if (sk) sk.hidden = f === "One-time" || f === "Annually";
           const a = fieldOf("Every N Months"); if (a) a.hidden = f !== "Every N months";
           const b = fieldOf("Second Day"); if (b) b.hidden = f !== "Twice a month";
           if (mf) {
@@ -470,7 +490,8 @@
       (K === KINDS.bills ? "Due on its date, or Paid if it's on autopay" : "Expected on its date, or Received if it comes in automatically") + '.</p>';
     return { title: K.title, back: true, html: html };
   }
-  function perMonth(it) {
+  function perMonth(it) { return perMonthBase(it) * (12 - skipMonths(it).length) / 12; }
+  function perMonthBase(it) {
     switch (it["Frequency"]) {
       case "Weekly": return 52 / 12; case "Every 2 weeks": return 26 / 12; case "Twice a month": return 2; case "Monthly": return 1; case "Last weekday of the month": return 1;
       case "Every 2 months": return 1 / 2; case "Quarterly": return 1 / 3; case "Every 6 months": return 1 / 6; case "Annually": return 1 / 12;
