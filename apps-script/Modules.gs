@@ -485,11 +485,21 @@ function modRestore_(req, user) {
 function modPurge_(req, user) {
    coreRequireAdmin_(user);
    const def = modDef_(req.module), t = modTableDef_(def, req.table);
-   const row = modFind_(def, req.table, req.id, true);
+   let row = modFind_(def, req.table, req.id, true);
    if (t.kind === "list" && modUseCount_(def, req.table, req.id, row) > 0) {
       throw coreError_("INVALID", "That's still used by other entries. Turn it off instead.");
    }
+   // Deleting permanently straight from a live record does the same clean-up as a normal delete
+   // first (its schedule, reminders, follow-up tasks and links), so nothing is left behind.
+   const live = t.kind !== "list" && !t.hardDelete && row["Deleted"] !== true;
+   if (live) {
+      modChange_(def, req.table, row, { "Deleted": true, "Deleted By": user.id, "Deleted At": new Date() }, user, "Soft delete");
+      if (def.afterDelete) def.afterDelete(req.table, row, user);
+      modForget_(def, req.table);
+      row = modFind_(def, req.table, req.id, true);
+   }
    modRemoveRow_(def, req.table, row);
+   if (t.hardDelete && def.afterDelete) def.afterDelete(req.table, row, user);
    const desc = coreDescribe_(Object.keys(row).filter(k => k[0] !== "_" && MOD_SYSTEM_COLS.indexOf(k) === -1)
       .reduce((o, k) => { o[k] = row[k]; return o; }, {}));
    modLog_(def, user, "Delete", t.label, modTitle_(def, t, row), "Permanently deleted. Was: " + desc);

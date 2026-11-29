@@ -288,7 +288,7 @@
     const done = e["Status"] === K.paid, skipped = e["Status"] === "Skipped";
     const editable = can(table, "edit", e);
     const late = unpaid(e) && e["Due Date"] < today(), isToday = unpaid(e) && e["Due Date"] === today();
-    const name = opts.showName ? (it ? it["Name"] : e[K.id]) : day(e["Due Date"]);
+    const name = opts.showName ? (it ? it["Name"] : (table === "deposits" ? "Deleted income" : "Deleted bill") + " (" + e[K.id] + ")") : day(e["Due Date"]);
     const sub = [opts.showName ? shortDay(e["Due Date"]) : "",
       done && e["Paid Date"] ? K.verb + " " + day(e["Paid Date"]) : "", skipped ? "Skipped" : "",
       unpaid(e) && it && it["Autopay"] === true ? (table === "deposits" ? "Automatic" : "Autopay") : "",
@@ -408,7 +408,8 @@
       (days !== D().days ? '<button class="link-btn" data-fin="default-days">Make this my default</button>' : "") + '</div>';
     const due = (table) => {
       const K = kindOfEntries(table);
-      return rows(K.entries).filter(e => unpaid(e) && e["Due Date"] <= until).sort((a, b) => String(a["Due Date"]).localeCompare(String(b["Due Date"])) || String((itemOf(K, a) || {})["Name"]).localeCompare(String((itemOf(K, b) || {})["Name"])));
+      // Unpaid entries of a bill or income that's gone aren't due any more.
+      return rows(K.entries).filter(e => unpaid(e) && e["Due Date"] <= until && itemOf(K, e)).sort((a, b) => String(a["Due Date"]).localeCompare(String(b["Due Date"])) || String((itemOf(K, a) || {})["Name"]).localeCompare(String((itemOf(K, b) || {})["Name"])));
     };
     let body = "";
     if (see("bills")) {

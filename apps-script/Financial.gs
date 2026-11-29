@@ -364,6 +364,15 @@ function finSyncKind_(def, kind, user, onlyId) {
    const K = FIN_KINDS[kind];
    const today = vehToday_(), horizon = vehAddMonths_(today, FIN_AHEAD_MONTHS);
    const items = modRows_(def, K.items).filter(it => !onlyId || it[K.id] === onlyId);
+   // Upcoming entries of a bill or income that was deleted (or removed from the sheet) are cleared.
+   if (!onlyId) {
+      const liveIds = {};
+      modRows_(def, K.items).forEach(it => { liveIds[it[K.id]] = true; });
+      const orphans = {};
+      modRows_(def, K.entries).forEach(e => { if (e[K.id] && !liveIds[e[K.id]] && (e["Status"] === "Scheduled" || e["Status"] === K.open)) orphans[e[K.id]] = true; });
+      Object.keys(orphans).forEach(id => finClearUpcoming_(def, kind, id, user, true));
+      if (Object.keys(orphans).length) modForget_(def, K.entries);
+   }
    const have = {}, kept = {};
    modRows_(def, K.entries, true).forEach(e => {
       const d = finIso_(e["Scheduled For"]) || finIso_(e["Due Date"]);
