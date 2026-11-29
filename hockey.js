@@ -202,7 +202,7 @@
       '<div class="hk-week-head"><b>' + (player ? esc(player.name.split(" ")[0]) + "’s week" : "This week") + '</b><span class="meta">Week ' + w.n + ' of ' + D().weeks.length + ' · ' + esc(weekRange(w)) + '</span></div>' +
       '<div class="hk-big ' + (left > 0 ? "" : "pos") + '">' + (left > 0 ? money(left) + '<span> to go</span>' : w.remaining < -0.005 ? money(-w.remaining) + '<span> over this week’s target</span>' : 'On track<span> this week</span>') + '</div>' +
       '<div class="hk-kv">' +
-        '<div><span>Week’s target</span><b>' + money(w.target) + '</b>' + (w.pastDue ? '<em>incl. ' + money((season() || {})["Past Due Extra"]) + ' past-due extra</em>' : "") + '</div>' +
+        '<div><span>Week’s target</span><b>' + money(w.target) + '</b>' + (w.pastDue ? '<em>' + money(w.weeklyRequired) + ' + ' + money((season() || {})["Past Due Extra"]) + ' past due</em>' : "") + '</div>' +
         '<div><span>Earned this week</span><b>' + money(w.weeklyEarned) + '</b></div>' +
         '<div><span>Season so far</span><b class="' + (w.diff < -0.005 ? "neg" : "pos") + '">' + (w.diff < -0.005 ? money(-w.diff) + " behind" : money(w.diff) + " ahead") + '</b></div>' +
       '</div>' +
@@ -426,6 +426,15 @@
 
   // A coming week: what it will require (from expenses so far), what's needed by its end, chores
   // planned and events scheduled that week.
+  // A week's required amount: while behind, the past-due extra is added on top and shown as
+  // "week + past due = total" so the full amount due for the week is clear.
+  function weekReq(w) {
+    const extra = Number((season() || {})["Past Due Extra"]) || 0;
+    if (w.state === "future") return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate' + (extra ? ' · plus ' + money(extra) + ' past due if still behind when the week starts' : "") + '</em></div>';
+    if (!w.pastDue || !extra) return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b></div>';
+    return '<div class="hk-req"><span>Week required</span><b>' + money(w.target) + '</b><em>' + money(w.weeklyRequired) + ' + ' + money(extra) + ' past due = ' + money(w.target) + '</em></div>';
+  }
+
   function futureBody(w) {
     const d = D();
     const sofar = d.weeks.filter(x => x.state !== "future").slice(-1)[0];
@@ -435,7 +444,7 @@
     const planAmt = plans.reduce((x, p) => x + (Number((choreById(p["Chore ID"]) || {})["Amount"]) || 0), 0);
     const evs = (d.events || []).filter(e => inWeek(String(e["Start"]).slice(0, 10))).sort((a, b) => String(a["Start"]).localeCompare(String(b["Start"])));
     return '<div class="hk-kv">' +
-      '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate</em></div>' +
+      weekReq(w) +
       '<div><span>Total required by then</span><b>' + money(w.required) + '</b></div>' +
       '<div><span>Earned to date</span><b>' + money(earned) + '</b></div>' +
       '<div><span>Needed by week’s end</span><b class="' + (w.required - earned > 0.005 ? "neg" : "pos") + '">' + money(Math.max(0, w.required - earned)) + '</b></div>' +
@@ -455,9 +464,9 @@
         (w.consequenceWeek ? pill("Consequence week", "bad") : "") + '</span></div>' +
       (w.state === "future" ? futureBody(w) :
       '<div class="hk-kv">' +
-        '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b></div>' +
+        weekReq(w) +
         '<div><span>Week earned</span><b>' + money(w.weeklyEarned) + '</b></div>' +
-        '<div><span>' + (w.remaining > 0.005 ? (w.state === "current" ? "Still to earn" : "Short of target") : "Over target") + '</span><b class="' + (w.remaining > 0.005 ? "neg" : "pos") + '">' + money(Math.abs(w.remaining)) + '</b>' + (w.pastDue ? '<em>target incl. past-due extra</em>' : "") + '</div>' +
+        '<div><span>' + (w.remaining > 0.005 ? (w.state === "current" ? "Still to earn" : "Short of target") : "Over target") + '</span><b class="' + (w.remaining > 0.005 ? "neg" : "pos") + '">' + money(Math.abs(w.remaining)) + '</b>' + '</div>' +
         '<div><span>Total required</span><b>' + money(w.required) + '</b></div>' +
         '<div><span>Total earned</span><b>' + money(w.earned) + '</b></div>' +
         '<div><span>Difference</span><b class="' + (w.diff < -0.005 ? "neg" : "pos") + '">' + money(w.diff) + '</b></div>' +
