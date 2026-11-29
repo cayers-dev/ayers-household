@@ -552,6 +552,10 @@ function finBeforeSave_(tableKey, values, before, user, req) {
          if (sk.length >= 12) throw coreError_("INVALID", "Every month can't be skipped. Set a last date instead.");
          values["Skip Months"] = sk.map(m => FIN_MONTHS[m - 1]).join(", ");
       }
+      // Skipped months mustn't take out every due date (e.g. every 6 months, Jun and Dec both skipped).
+      const sched = Object.assign({}, merged, values);
+      if (finSkipMonths_(sched).length && finIso_(sched["Start Date"]) && !finOccurrences_(sched, finIso_(sched["Start Date"]), vehAddMonths_(finIso_(sched["Start Date"]), 36)).length)
+         throw coreError_("INVALID", "With those months not paid, it would never come " + (tableKey === "income" ? "in" : "due") + ". Untick one of them.");
       if (merged["End Date"] && merged["Start Date"] && finIso_(merged["End Date"]) < finIso_(merged["Start Date"])) throw coreError_("INVALID", tableKey === "income" ? "The final payment date is before the first received date." : "The last due date is before the first due date.");
       if (tableKey === "bills" && "Reminder Days" in values && values["Reminder Days"] !== "") {
          const d = Number(values["Reminder Days"]);
