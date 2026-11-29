@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "44";
+  const APP_VERSION = "45";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -197,10 +197,42 @@
     if (!state.me || document.visibilityState !== "visible") return;
     if (!force && Date.now() - lastPermCheck < 30000) return;
     lastPermCheck = Date.now();
-    api("whoami").catch(() => {});
+    api("whoami").catch(err => { if (err.code === "AUTH") lockIfExpired(true); });
   }
   // Checked at sign-in (every reply carries it) and whenever the screen changes; no timer.
-  window.addEventListener("hashchange", () => checkPerms());
+  window.addEventListener("hashchange", () => { if (!lockIfExpired()) checkPerms(); });
+
+  // ---------- Signed out after an hour without use ----------
+  // The session lasts an hour from the last time the app talked to the server. When it runs out
+  // the app closes to the sign-in screen right away (on a timer, and the moment it's opened or
+  // brought back), instead of leaving the old screen up until something fails. The screen you
+  // were on is kept, so signing in goes straight back to it. An open form keeps its entries:
+  // a sign-in box appears over it instead.
+  const EXPIRED_MSG = "You were signed out after an hour without using the app. Sign in to pick up where you left off.";
+  let reauthAsked = false;   // the sign-in box over a form is offered once ("Not now" lets you keep working)
+  function sessionLive() {
+    return !!((state.session && state.sessionExp > Date.now() + 5 * 1000) || (state.token && tokenValid(state.token)));
+  }
+  function lockIfExpired(force) {
+    if (!state.me || state.booting) return false;
+    if (!force && sessionLive()) return false;
+    if ($(".sheet-backdrop")) { if (!reauthAsked) { reauthAsked = true; clearToken(); if (!$(".reauth")) showReauth(EXPIRED_MSG); } return true; }
+    clearToken();
+    $$(".reauth, .file-viewer, .vc-upload").forEach(el => el.remove());
+    Object.keys(MODULE_RESETS).forEach(k => { try { MODULE_RESETS[k](); } catch (e) { /* ignore */ } });
+    state.me = null; state.admin = null; state.log = null; state.authMessage = EXPIRED_MSG;
+    render();
+    return true;
+  }
+  setInterval(() => lockIfExpired(), 20 * 1000);
+  ["focus", "pageshow"].forEach(ev => window.addEventListener(ev, () => lockIfExpired()));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") lockIfExpired(); });
+  // A tap on the old screen after the hour is up goes to sign-in instead of doing anything.
+  ["click", "keydown", "touchstart"].forEach(ev => document.addEventListener(ev, e => {
+    if (state.me && !sessionLive() && !$(".sheet-backdrop") && !(e.target.closest && e.target.closest(".reauth"))) {
+      if (lockIfExpired()) { e.preventDefault(); e.stopPropagation(); }
+    }
+  }, { capture: true, passive: false }));
 
   function handleError(err) {
     if (err.code === "AUTH" && state.me && $(".sheet-backdrop")) { clearToken(); showReauth(err.message); return; }
@@ -296,12 +328,13 @@
   // ------------------------------------------------------------------
   // Auth
   // ------------------------------------------------------------------
-  function setToken(t) { state.token = t; try { localStorage.setItem(TOKEN_KEY, t); } catch (e) { /* storage off */ } }
+  function setToken(t) { reauthAsked = false; state.token = t; try { localStorage.setItem(TOKEN_KEY, t); } catch (e) { /* storage off */ } }
   function clearToken() {
     state.token = null; state.session = null; state.sessionExp = 0;
     try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
   }
   function setSession(token) {
+    reauthAsked = false;
     state.session = token; state.sessionExp = Date.now() + 59 * 60 * 1000;
     try { localStorage.setItem(SESSION_KEY, JSON.stringify({ token: token, exp: state.sessionExp })); } catch (e) { /* storage off */ }
   }
