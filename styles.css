@@ -1273,3 +1273,20 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .hm-inv .btn { flex: none; }
 .wk-line.hm-line .hm-l-inv { grid-column: 1 / -1; }
 .pt-sched a.body { color: inherit; text-decoration: none; }
+
+/* ---------- Drinks Tried ---------- */
+.drk-mine { margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+.drk-types { margin-bottom: 4px; }
+.drk-rate { display: flex; flex-direction: column; gap: 6px; }
+.field .drk-r { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 15px; color: var(--text); }
+.field .drk-r input[type=radio] { margin: 0; padding: 0; width: 18px; height: 18px; min-height: 0; flex: none; border: 0; accent-color: var(--primary); }
+.drk-r:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+.drk-r.good span { color: var(--good); } .drk-r.bad span { color: var(--danger); } .drk-r.warn span { color: #8a5a00; }
+@media (prefers-color-scheme: dark) { .drk-r.warn span { color: #f3c56b; } }
+.drk-findbox { display: flex; gap: 8px; margin: 0 0 12px; }
+.drk-findbox input { flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; }
+.drk-result { margin-bottom: 10px; }
+.drk-res-head { display: flex; gap: 12px; align-items: flex-start; }
+.drk-res-head .thumb { flex: none; }
+.drk-result .actions { margin-top: 10px; }
+#drk_newplace { margin-top: 8px; }

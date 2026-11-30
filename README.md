@@ -32,6 +32,7 @@ Mobile web app for the Ayers household: vehicles, travel hockey, inventory, fina
 | `Financial.gs` | Financial: bills and income (default amount + frequency; entries made 3 months ahead, Paid / Received automatically on autopay), reminder tasks, loans (balance, payoff estimate, shown on the vehicle), accounts (last 4 digits only), Plan / Save For (options with cost lines), the yearly month grid, statements in Drive, sending a paid bill to Travel Hockey. `financialSetup()`. |
 | `Vehicles.gs` (claims) | Accident claims: accident details, steps with a checklist, other parties and witnesses, our / their insurer and adjusters (our policy fills in from the vehicle's insurance card), repair, rental, a money ledger (costs, payments, still owed to us), communication log with follow-up tasks, photos and documents (Drive ▸ Vehicles ▸ Claims). |
 | `Inventory.gs` | Inventory: items with purchase, warranty (task 30 days before it ends), photos, receipts and manuals; repair / service history; insurance report (by room and category, printable); "Add from one receipt"; receipt lines ticked "Add to Inventory" (Work and Home receipts) wait in "Add from receipts". Run `inventorySetup()` once. |
+| `Drinks.gs` | Drinks Tried (alcoholic drinks only): drinks, each person's own ratings (Love it … Never again, buy again, optional place tried; a new place typed while rating joins the list), want to try lists, and an AI search (Gemini) for canned / bottled versions sold in stores, 25 a day; results save as want to try or go to the Shopping List. Needs `GEMINI_API_KEY` in Script Properties. Access is one Admin-set area. Run `drinksSetup()` once. |
 | `Home.gs` | Home Maintenance & Projects (app route `#/house`): projects with quotes (Accept sets budget and contractor), invoices and payments, DIY receipts with Tax/Shipping lines, photos; recurring maintenance with best months, tasks for the assigned person, the log; contacts. Run `homeSetup()` once. |
 | `Pets.gs` | Pets: pets (details, food, weights), places, vet visits (treatments given, records, follow-ups), treatments with intervals and their log, medications and refills, reminders as tasks, Due Soon. `petsSetup()` also adds the module, its areas and access to Core. |
 | `Work.gs` | Work: comp / OT time entries (OT 1.5×, comp used, July–June fiscal year) and the monthly B-2CL time sheet; work receipts with line items (category, rationale, person, tax and shipping spread) and the yearly per-person report; job applications (companies, contacts, jobs, statuses, communication log, follow-ups as tasks, files). `workSetup()` turns the module on and adds its areas and access. |
@@ -52,11 +53,12 @@ Front-end files: `app.js` (core), `modules.js` (shared module screens: forms, li
 |---|---|---|
 | vehicles | Vehicles | Active (spreadsheet "Ayers Household - Vehicles") |
 | hockey | Travel Hockey | Active (spreadsheet "Ayers Household - Travel Hockey") |
-| inventory | Inventory | Coming soon |
+| inventory | Inventory | Active (spreadsheet "Ayers Household - Inventory") |
 | financial | Financial | Active (spreadsheet "Ayers Household - Financial"); not shared with anyone. Number lookup (card / account number → institution, person, last 4 and account suffix; matches as you type) for admins and people switched on in Permissions; runs on the device, nothing sent or logged |
 | tasks | Tasks | Active (spreadsheet "Ayers Household - Tasks"); with Google Tasks sync |
 | work | Work | Active (spreadsheet "Ayers Household - Work"); comp / OT is Chris only until opened to others in Permissions |
-| home | Home Maintenance & Projects | Coming soon |
+| home | Home Maintenance & Projects | Active (spreadsheet "Ayers Household - Home"; route `#/house`) |
+| drinks | Drinks Tried | Active (spreadsheet "Ayers Household - Drinks Tried"); Admin sets who can see it; AI search waits for its Gemini key |
 | pets | Pets | Active (spreadsheet "Ayers Household - Pets") |
 | shopping | Shopping List | Active (spreadsheet "Ayers Household - Shopping List") |
 
@@ -65,5 +67,4 @@ Requirements and decisions: the "Household App Set Up - with Follow-Up Questions
 ## Planned
 
 - Export reports (Financial month grid and others) to a file.
-- Inventory: receipt lines ticked "Add to Inventory" go there once Inventory is built.
 - Push notifications (future enhancement review): Firebase Cloud Messaging push for chosen tasks, scheduled per task, to the assigned person's devices (iPhone needs iOS 16.4+ with the app on the Home Screen).
