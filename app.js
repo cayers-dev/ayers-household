@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "48";
+  const APP_VERSION = "49";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -120,6 +120,10 @@
     lock: svg('<rect x="4" y="10.5" width="16" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>'),
     admin: svg('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.4-7.5 9.5-4.3-1.1-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>'),
     grid: svg('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'),
+    link: svg('<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>'),
+    sheet: svg('<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 9h16M4 14.5h16M10 9v11.5"/>'),
+    folder: svg('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'),
+    code: svg('<path d="M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13"/>'),
     history: svg('<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 4v4h4"/><path d="M12 7.5V12l3 2"/>'),
     clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
     // Module icons
@@ -474,7 +478,7 @@
 
   function renderShell() {
     const route = parseRoute();
-    const adminOnly = ["admin", "users", "perms", "modules", "log"];
+    const adminOnly = ["admin", "users", "perms", "modules", "log", "links"];
     if (adminOnly.indexOf(route.name) !== -1 && !isAdmin()) route.name = "home";
     let view;
     switch (route.name) {
@@ -485,11 +489,12 @@
       case "perms":   view = route.args[0] ? viewPermsUser(route.args[0]) : viewPerms(); break;
       case "modules": view = viewModulesAdmin(); break;
       case "log":     view = viewLog(); break;
+      case "links":   view = viewLinks(); break;
       default:
         view = MODULE_VIEWS[route.name] && state.modules.some(m => m.key === route.name)
           ? MODULE_VIEWS[route.name](route.args) : viewHome();
     }
-    const tab = ["users", "perms", "modules", "log"].indexOf(route.name) !== -1 ? "admin" :
+    const tab = ["users", "perms", "modules", "log", "links"].indexOf(route.name) !== -1 ? "admin" :
                 (route.name === "module" || MODULE_VIEWS[route.name]) ? "home" : route.name;
     const tabs = [["home", "Home", "home"]].concat(isAdmin() ? [["admin", "Admin", "admin"]] : []).concat([["account", "Account", "account"]]);
     $("#app").innerHTML =
@@ -645,11 +650,40 @@
       tile("#/perms", ICONS.lock, "Permissions", "Role per module and area") +
       tile("#/modules", ICONS.grid, "Modules & settings", plural(A.allModules.length, "module")) +
       tile("#/log", ICONS.history, "Change log", A.settings.changeLog ? "On" : "Off") +
+      tile("#/links", ICONS.link, "Links", "Google Sheets, Drive folders and code") +
       '</div>' +
       '<div class="card" style="margin-top:12px"><label class="check switch-row"><input type="checkbox" data-act="toggle-changelog"' + (A.settings.changeLog ? " checked" : "") + '> ' +
         '<span><b>Change log</b><span class="hint">Every add, edit and permission change is written to the Change Log tab. Permanent deletes are recorded either way.</span></span></label></div>' +
       shareCard(A);
     return { title: "Admin", html: html };
+  }
+
+  // ---------- Links (Admin) ----------
+  // Every sheet and folder the app uses, found by the server (so new ones appear on their own).
+  function viewLinks() {
+    const L = state.links;
+    if (!L && !state.linksLoading) loadLinks(false);
+    if (!L) return { title: "Links", back: true, html: state.linksError ? '<div class="card"><div class="empty">' + esc(state.linksError) + '</div><div class="actions"><button class="btn" data-act="links-refresh">Try again</button></div></div>' : '<div class="card"><div class="empty">Finding sheets and folders…</div></div>' };
+    const icon = k => k === "sheet" ? ICONS.sheet : k === "folder" ? ICONS.folder : k === "code" || k === "script" ? ICONS.code : ICONS.link;
+    const row = l => l.kind === "error"
+      ? '<div class="list-item dim"><span class="thumb">' + ICONS.folder + '</span><div class="body"><div class="title">' + esc(l.label) + '</div><div class="sub">' + esc(l.note) + '</div></div></div>'
+      : '<div class="list-item link-row"><span class="thumb">' + icon(l.kind) + '</span><a class="body" href="' + esc(l.url) + '" target="_blank" rel="noopener"><div class="title">' + esc(l.label) + '</div>' +
+        '<div class="sub">' + esc({ sheet: "Google Sheet", folder: "Drive folder", script: "Apps Script", code: "GitHub" }[l.kind] || "Link") + '</div></a>' +
+        '<button class="link-btn" data-act="copy-url" data-url="' + esc(l.url) + '" aria-label="Copy link to ' + esc(l.label) + '">Copy</button></div>';
+    const groups = L.groups.map(g => {
+      const links = g.name === "App" ? [{ label: "The app (share link)", kind: "link", url: appUrl() }].concat(g.links) : g.links;
+      return section(g.name + (g.status && g.status !== "Active" ? " · " + g.status : ""), '<div class="card list">' + links.map(row).join("") + '</div>');
+    }).join("");
+    return { title: "Links", back: true, html: groups +
+      '<p class="hint">Found automatically: each module’s spreadsheet and Drive folder (from Modules & settings), plus the sheets and folders inside those folders, so new ones show up here on their own. Checked ' + esc(L.checkedAt) + '.</p>' +
+      '<div class="actions"><button class="btn" data-act="links-refresh">Look again</button></div>' };
+  }
+  async function loadLinks(refresh) {
+    state.linksLoading = true; state.linksError = "";
+    try { const r = await api("links", { refresh: !!refresh }); state.links = { groups: r.groups, checkedAt: r.checkedAt }; if (refresh) toast("Links up to date"); }
+    catch (err) { if (["AUTH", "NOT_ALLOWED", "SETUP"].indexOf(err.code) !== -1) { state.linksLoading = false; return handleError(err); } state.linksError = err.message; }
+    finally { state.linksLoading = false; }
+    if (parseRoute().name === "links") render();
   }
 
   // ---------- Share the app (Admin) ----------
@@ -994,6 +1028,13 @@
         const done = () => toast("Link copied");
         if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(appUrl()).then(done).catch(() => { const i = $("[data-act='select-link']"); i.select(); document.execCommand("copy"); done(); });
         else { const i = $("[data-act='select-link']"); i.select(); document.execCommand("copy"); done(); }
+        break;
+      }
+      case "links-refresh": state.links = null; state.linksError = ""; render(); loadLinks(true); break;
+      case "copy-url": {
+        const url = el.dataset.url, done = () => toast("Link copied");
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done).catch(() => toast(url));
+        else toast(url);
         break;
       }
       case "share-link": navigator.share({ title: "Ayers Household", text: "The Ayers Household app — sign in with your Google account:", url: appUrl() }).catch(() => {}); break;

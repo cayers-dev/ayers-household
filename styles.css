@@ -1238,3 +1238,7 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .fin-month span { display: block; text-align: center; padding: 8px 0; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font-size: 14px; }
 .fin-month input:checked + span { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 700; }
 .fin-month input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Admin ▸ Links */
+.link-row a.body { color: inherit; text-decoration: none; min-width: 0; }
+.link-row a.body .title { color: var(--primary); word-break: break-word; }
+.link-row .link-btn { flex: none; }

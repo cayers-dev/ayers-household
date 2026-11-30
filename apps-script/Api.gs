@@ -102,6 +102,7 @@ function coreRoute_(req, user) {
       case "saveSetting":      return coreWrite_(() => coreSaveSetting_(req, user));
       case "setChangeLog":     return coreWrite_(() => coreSetChangeLog_(req, user));
       case "changeLog":        return coreReadChangeLog_(req, user);
+      case "links":            return coreLinks_(req, user);
       // Modules (Modules.gs): shared add / edit / delete for every module's tables
       case "modAdd":           return modReply_(req, user, () => modAdd_(req, user));
       case "modUpdate":        return modReply_(req, user, () => modUpdate_(req, user));
@@ -797,4 +798,90 @@ function coreError_(code, message, extra) {
    e.apiCode = code;
    if (extra) e.apiExtra = extra;
    return e;
+}
+
+
+// ============================================================
+// LINKS (Admin ▸ Links): every Google Sheet and Drive folder the app uses, found
+// automatically so new ones show up without anyone keeping a list: the Core sheet, the
+// Apps Script project, the "Ayers Household" folder, and for each module on the Modules tab
+// its spreadsheet, its folder, and the sheets and folders inside that folder (two levels).
+// Folders in "Ayers Household" that no module owns are listed under Other. Kept 6 hours;
+// Refresh looks again.
+// ============================================================
+const CORE_REPO_URL = "https://github.com/cayers-dev/ayers-household";
+function coreLinks_(req, user) {
+   coreRequireAdmin_(user);
+   const cache = CacheService.getScriptCache(), key = "core_links_v1";
+   if (!req.refresh) { const c = cache.get(key); if (c) return JSON.parse(c); }
+   const sheetUrl = id => "https://docs.google.com/spreadsheets/d/" + id + "/edit";
+   const folderUrl = id => "https://drive.google.com/drive/folders/" + id;
+   const seen = {};
+   const link = (label, kind, id, url, note) => { if (id) seen[id] = true; return { label: label, kind: kind, id: id || "", url: url, note: note || "" }; };
+   // Sheets and folders inside a folder, two levels down, sorted by name.
+   const inside = (folderId, depth, prefix) => {
+      const out = [];
+      try {
+         const f = DriveApp.getFolderById(folderId);
+         const sheets = [], folders = [];
+         const fs = f.getFilesByType(MimeType.GOOGLE_SHEETS);
+         while (fs.hasNext() && sheets.length < 30) { const x = fs.next(); if (!seen[x.getId()] && !x.isTrashed()) sheets.push(x); }
+         const ds = f.getFolders();
+         while (ds.hasNext() && folders.length < 40) { const x = ds.next(); if (!x.isTrashed()) folders.push(x); }
+         sheets.sort((a, b) => a.getName().localeCompare(b.getName())).forEach(x => out.push(link(prefix + x.getName(), "sheet", x.getId(), sheetUrl(x.getId()))));
+         folders.sort((a, b) => a.getName().localeCompare(b.getName())).forEach(x => {
+            if (seen[x.getId()]) return;
+            out.push(link(prefix + x.getName(), "folder", x.getId(), folderUrl(x.getId())));
+            if (depth > 1) inside(x.getId(), depth - 1, prefix + x.getName() + " ▸ ").forEach(l => out.push(l));
+         });
+      } catch (e) { out.push({ label: prefix + "(couldn’t open this folder)", kind: "error", id: folderId, url: folderUrl(folderId), note: String(e.message || e).slice(0, 120) }); }
+      return out;
+   };
+   const groups = [];
+   const core = coreSs_();
+   const app = [
+      link("Core spreadsheet (users, permissions, modules, change log)", "sheet", core.getId(), core.getUrl()),
+      link("Apps Script project (server code)", "script", ScriptApp.getScriptId(), "https://script.google.com/home/projects/" + ScriptApp.getScriptId() + "/edit"),
+      link("GitHub repository (app code)", "code", "", CORE_REPO_URL)
+   ];
+   const rootId = typeof SETUP_FOLDERS !== "undefined" ? SETUP_FOLDERS.root : "";
+   if (rootId) app.push(link("Ayers Household folder (Drive)", "folder", rootId, folderUrl(rootId)));
+   groups.push({ name: "App", links: app });
+   const mods = coreModules_();
+   // Module sheets and folders are claimed first, so they aren't repeated under another module or Other.
+   mods.forEach(m => { if (m.spreadsheetId) seen[m.spreadsheetId] = true; if (m.folderId) seen[m.folderId] = true; });
+   mods.forEach(m => {
+      const links = [];
+      if (m.spreadsheetId) links.push(link(m.name + " spreadsheet", "sheet", m.spreadsheetId, sheetUrl(m.spreadsheetId)));
+      if (m.folderId) {
+         links.push(link(m.name + " folder", "folder", m.folderId, folderUrl(m.folderId)));
+         inside(m.folderId, 2, "").forEach(l => links.push(l));
+      }
+      // Upload folders a module names in its code, in case one sits outside the module's folder.
+      const declared = coreDeclaredFolders_()[m.key] || {};
+      Object.keys(declared).forEach(k => {
+         const f = declared[k];
+         if (!f || !f.id || seen[f.id]) return;
+         let name = f.label;
+         try { name = DriveApp.getFolderById(f.id).getName(); } catch (e) { /* keep the label */ }
+         links.push(link(name + " (uploads)", "folder", f.id, folderUrl(f.id)));
+      });
+      if (links.length) groups.push({ name: m.name, status: m.status, links: links });
+   });
+   if (rootId) {
+      const other = inside(rootId, 1, "");
+      if (other.length) groups.push({ name: "Other", links: other });
+   }
+   const out = { groups: groups, checkedAt: Utilities.formatDate(new Date(), coreTz_(), "yyyy-MM-dd HH:mm") };
+   try { cache.put(key, JSON.stringify(out), 21600); } catch (e) { /* too big for the cache: look again next time */ }
+   return out;
+}
+// Upload folders each module names in its code (add a new module's here when it has one).
+function coreDeclaredFolders_() {
+   return {
+      vehicles: typeof VEHICLES_FOLDERS !== "undefined" ? VEHICLES_FOLDERS : null,
+      financial: typeof FIN_FOLDERS !== "undefined" ? FIN_FOLDERS : null,
+      pets: typeof PETS_FOLDERS !== "undefined" ? PETS_FOLDERS : null,
+      work: typeof WORK_FOLDERS !== "undefined" ? WORK_FOLDERS : null
+   };
 }
