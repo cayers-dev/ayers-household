@@ -615,8 +615,12 @@ function workSetup() {
       CORE_PERMS = null; CORE_GRID = {};
       out.push(uid + (area ? "/" + area : "") + " " + role);
    };
-   WORK_SEED.access.forEach(a => addPerm(a[0], "", a[1]));
-   WORK_SEED.access.forEach(a => addPerm(a[0], "time", "No Access"));   // comp / OT: Chris only for now
+   // Starting access only the first time (no Work rows yet), so running setup again never
+   // brings back access an admin has since removed.
+   if (!coreGetPerms_().some(p => p.module === "work")) {
+      WORK_SEED.access.forEach(a => addPerm(a[0], "", a[1]));
+      WORK_SEED.access.forEach(a => addPerm(a[0], "time", "No Access"));   // comp / OT: Chris only for now
+   }
    CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
    const def = workDef_();
    modBuildTabs_(def);
