@@ -105,6 +105,7 @@ function workDef_() {
                { name: "Website", type: "url" },
                { name: "Address", label: "Address / city", type: "text" },
                { name: "Industry", type: "list", list: "Industry" },
+               { name: "Shared", label: "Shared with everyone", type: "bool", hint: "Everyone in Job Applications can pick it (otherwise only people who added or used it see it)" },
                { name: "Notes", type: "longtext" }
             ] },
          contacts: { tab: "Contacts", label: "Contacts", id: "Contact ID", prefix: "CON-", kind: "record", area: "applications", addNew: true,
@@ -138,7 +139,7 @@ function workDef_() {
             title: r => r["Job Title"],
             fields: [
                { name: "Application ID", label: "Application", type: "ref", ref: "applications", required: true },
-               { name: "Job Title", type: "text", required: true },
+               { name: "Job Title", type: "text", required: true, list: "Job Title", suggest: true, hint: "Pick a suggestion or type your own" },
                { name: "Posting Number", label: "Posting / job number", type: "text" },
                { name: "Link", label: "Link to posting", type: "url" },
                { name: "Location", type: "text" },
@@ -163,7 +164,7 @@ function workDef_() {
                { name: "Files", label: "Images / files", type: "file" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "receipts",
-            listAreas: { "Industry": "applications", "Applied Through": "applications", "Application Status": "applications", "Communication Type": "applications" },
+            listAreas: { "Job Title": "applications", "Industry": "applications", "Applied Through": "applications", "Application Status": "applications", "Communication Type": "applications" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },
@@ -171,7 +172,7 @@ function workDef_() {
                { name: "Sort", type: "number" }
             ] }
       },
-      lists: ["Store", "Expense Category", "Rationale", "Industry", "Applied Through", "Application Status", "Communication Type"],
+      lists: ["Store", "Expense Category", "Rationale", "Industry", "Applied Through", "Application Status", "Communication Type", "Job Title"],
       guard: workGuard_,
       beforeSave: workBeforeSave_,
       afterSave: workAfterSave_,
@@ -416,7 +417,7 @@ function workLoad_(req, user) {
       out.applications = modRows_(def, "applications").filter(a => workAppVisible_(user, a));
       const appIds = {}, used = {};
       out.applications.forEach(a => { appIds[a["Application ID"]] = true; used[a["Company ID"]] = true; });
-      out.companies = modRows_(def, "companies").filter(c => out.seesAll.applications || used[c["Company ID"]] || c["Added By"] === user.id);
+      out.companies = modRows_(def, "companies").filter(c => out.seesAll.applications || c["Shared"] === true || used[c["Company ID"]] || c["Added By"] === user.id);
       const cids = {}; out.companies.forEach(c => cids[c["Company ID"]] = true);
       out.contacts = modRows_(def, "contacts").filter(c => cids[c["Company ID"]]);
       out.jobs = modRows_(def, "jobs").filter(j => appIds[j["Application ID"]]);
@@ -518,11 +519,75 @@ const WORK_SEED = {
       "Store": ["Amazon", "Costco", "Lakeshore Learning", "Office Depot", "Staples", "Target", "Walmart"],
       "Expense Category": ["Classroom Supplies", "Technology", "Books", "Professional Development", "Clothing / Uniform", "Other"],
       "Rationale": ["Used in classroom", "Required by employer", "Professional development", "Used for work tasks"],
-      "Industry": ["Education", "Government", "Healthcare", "Retail", "Technology", "Other"],
-      "Applied Through": ["Company site", "LinkedIn", "Indeed", "EdJoin", "Referral", "Recruiter", "Email", "In person", "Other"],
+      "Industry": ["Education", "Government", "Healthcare", "Retail", "Technology", "Automotive – Dealership", "Automotive – Collision / Body", "Automotive – Repair & Service",
+         "Automotive – Parts", "Theme Park / Attraction", "Food Service", "Grocery", "Warehouse / Delivery", "Entertainment", "Other"],
+      "Applied Through": ["Company site", "LinkedIn", "Indeed", "EdJoin", "Handshake", "ZipRecruiter", "Referral", "Recruiter", "Email", "In person", "Job fair", "Other"],
       "Application Status": ["Draft", "Submitted", "Under Review", "Phone Screen", "Interview", "Second Interview", "Offer", "Accepted", "Declined (by me)", "Rejected", "Withdrawn", "No Response"],
-      "Communication Type": ["Email", "Phone", "Interview", "Video Call", "Message", "In person", "Note"]
+      "Communication Type": ["Email", "Phone", "Interview", "Video Call", "Message", "In person", "Note"],
+      // Suggestions on a job's title (anything else can still be typed).
+      "Job Title": [
+         // Automotive: mechanic and body work
+         "Lube Technician", "Express Service Technician", "Apprentice Technician", "Entry-Level Automotive Technician", "Tire Technician", "Automotive Technician",
+         "Body Shop Helper", "Body Technician Apprentice", "Paint Prep Technician", "Collision Repair Technician", "Detailer", "Car Wash Attendant",
+         "Porter / Lot Attendant", "Shuttle Driver", "Parts Counter Associate", "Parts Driver", "Service Advisor Trainee", "Service Cashier",
+         // Attractions
+         "Ride Operator", "Attractions Host", "Admissions / Ticket Seller", "Guest Services", "Food & Beverage Attendant", "Retail Merchandise Host",
+         "Park Services / Custodial", "Lifeguard", "Animal Care Aide", "Education / Camp Counselor",
+         // Retail, food, warehouse and other first jobs
+         "Cashier", "Sales Associate", "Stock Associate", "Overnight Stocker", "Courtesy Clerk", "Grocery Clerk", "Barista", "Crew Member",
+         "Line Cook", "Prep Cook", "Dishwasher", "Server", "Host / Hostess", "Warehouse Associate", "Package Handler", "Delivery Driver",
+         "Customer Service Representative", "Receptionist", "Security Officer", "Movie Theater Crew", "Tutor"
+      ]
    },
+   // Companies to start the Job Applications list (East County / San Diego); anything can be added.
+   // [Name, Industry, City, Website]
+   companies: [
+      ["San Diego Zoo", "Theme Park / Attraction", "San Diego", "https://zoo.sandiegozoo.org"],
+      ["San Diego Zoo Safari Park", "Theme Park / Attraction", "Escondido", "https://sdzsafaripark.org"],
+      ["SeaWorld San Diego", "Theme Park / Attraction", "San Diego", "https://seaworld.com/san-diego"],
+      ["LEGOLAND California", "Theme Park / Attraction", "Carlsbad", "https://www.legoland.com/california"],
+      ["Belmont Park", "Theme Park / Attraction", "San Diego (Mission Beach)", "https://www.belmontpark.com"],
+      ["Mossy Automotive Group", "Automotive – Dealership", "San Diego County (several dealerships)", "https://mossy.com"],
+      ["Toyota of El Cajon", "Automotive – Dealership", "El Cajon (965 Arnele Ave)", ""],
+      ["Honda of El Cajon", "Automotive – Dealership", "El Cajon (889 Arnele Ave)", ""],
+      ["El Cajon Ford", "Automotive – Dealership", "El Cajon (1595 E Main St)", ""],
+      ["Team Kia of El Cajon", "Automotive – Dealership", "El Cajon (541 N Johnson Ave)", ""],
+      ["El Cajon Mitsubishi", "Automotive – Dealership", "El Cajon (247 El Cajon Blvd)", ""],
+      ["Sedano Ford of La Mesa", "Automotive – Dealership", "La Mesa (8970 La Mesa Blvd)", ""],
+      ["Bob Stall Chevrolet", "Automotive – Dealership", "La Mesa (7601 Alvarado Rd)", ""],
+      ["Carl Burger's Dodge Chrysler Jeep RAM World", "Automotive – Dealership", "La Mesa (8355 Hercules St)", ""],
+      ["Mossy Honda Lemon Grove", "Automotive – Dealership", "Lemon Grove (3615 Lemon Grove Ave)", ""],
+      ["Norm Reeves Toyota San Diego", "Automotive – Dealership", "San Diego (5910 Mission Gorge Rd)", ""],
+      ["DCH Honda of Mission Valley", "Automotive – Dealership", "San Diego (5812 Mission Gorge Rd)", ""],
+      ["Kearny Mesa Toyota", "Automotive – Dealership", "San Diego (4910 Kearny Mesa Rd)", ""],
+      ["Mossy Nissan Kearny Mesa", "Automotive – Dealership", "San Diego (8118 Clairemont Mesa Blvd)", ""],
+      ["Kearny Mesa Chevrolet", "Automotive – Dealership", "San Diego (7978 Balboa Ave)", ""],
+      ["Caliber Collision", "Automotive – Collision / Body", "San Diego County (several shops)", "https://www.caliber.com"],
+      ["Crash Champions", "Automotive – Collision / Body", "San Diego County (several shops)", "https://www.crashchampions.com"],
+      ["Gerber Collision & Glass", "Automotive – Collision / Body", "San Diego County (several shops)", "https://www.gerbercollision.com"],
+      ["Jiffy Lube", "Automotive – Repair & Service", "San Diego County", "https://www.jiffylube.com"],
+      ["Valvoline Instant Oil Change", "Automotive – Repair & Service", "San Diego County", "https://www.vioc.com"],
+      ["Pep Boys", "Automotive – Repair & Service", "San Diego County", "https://www.pepboys.com"],
+      ["Firestone Complete Auto Care", "Automotive – Repair & Service", "San Diego County", "https://www.firestonecompleteautocare.com"],
+      ["Discount Tire / America's Tire", "Automotive – Repair & Service", "San Diego County", "https://www.discounttire.com"],
+      ["AutoZone", "Automotive – Parts", "San Diego County", "https://www.autozone.com"],
+      ["O'Reilly Auto Parts", "Automotive – Parts", "San Diego County", "https://www.oreillyauto.com"],
+      ["Target", "Retail", "San Diego County", "https://www.target.com"],
+      ["Walmart", "Retail", "San Diego County", "https://www.walmart.com"],
+      ["Costco", "Retail", "San Diego County", "https://www.costco.com"],
+      ["The Home Depot", "Retail", "San Diego County", "https://www.homedepot.com"],
+      ["Lowe's", "Retail", "San Diego County", "https://www.lowes.com"],
+      ["Best Buy", "Retail", "San Diego County", "https://www.bestbuy.com"],
+      ["Vons", "Grocery", "San Diego County", "https://www.vons.com"],
+      ["Ralphs", "Grocery", "San Diego County", "https://www.ralphs.com"],
+      ["Sprouts Farmers Market", "Grocery", "San Diego County", "https://www.sprouts.com"],
+      ["Trader Joe's", "Grocery", "San Diego County", "https://www.traderjoes.com"],
+      ["In-N-Out Burger", "Food Service", "San Diego County", "https://www.in-n-out.com"],
+      ["Chick-fil-A", "Food Service", "San Diego County", "https://www.chick-fil-a.com"],
+      ["Starbucks", "Food Service", "San Diego County", "https://www.starbucks.com"],
+      ["Amazon", "Warehouse / Delivery", "San Diego County", "https://www.amazon.jobs"],
+      ["UPS", "Warehouse / Delivery", "San Diego County", "https://www.ups.com"]
+   ],
    categories: [["Software Updates", "0100.0000.000.0000.7700.2200940.000.0000.0"], ["New Software Setup", "0100.0000.000.0000.7700.2200940.000.0000.0"],
       ["Summer Camp: performed tasks such as designing, building and implementing custom solutions", ""], ["Visions Update Error Troubleshooting and Repair", "0100.0000.000.0000.7700.2200940.000.0000.0"]],
    areas: [["work", "time", "Comp / OT & Time Sheet", 10, "Time entries, comp balance and the monthly time sheet"], ["work", "receipts", "Work Receipts", 20, "Work expense receipts, line items and the yearly report"],
@@ -555,9 +620,16 @@ function workSetup() {
    CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
    const def = workDef_();
    modBuildTabs_(def);
+   // Dropdown values and starting companies: only the ones that aren't there yet (safe to run again).
+   const haveList = modRows_(def, "lists", true).map(r => r["List"] + "|" + String(r["Value"]).toLowerCase());
    const lists = [];
-   Object.keys(WORK_SEED.lists).forEach(l => WORK_SEED.lists[l].forEach((v, i) => lists.push({ "List": l, "Value": v, "Sort": l === "Application Status" ? i + 1 : "" })));
-   out.push("Lists: " + modSeed_(def, "lists", lists, owner));
+   Object.keys(WORK_SEED.lists).forEach(l => WORK_SEED.lists[l].forEach((v, i) => { if (haveList.indexOf(l + "|" + v.toLowerCase()) === -1) lists.push({ "List": l, "Value": v, "Sort": l === "Application Status" ? i + 1 : "" }); }));
+   if (lists.length) modBulkInsert_(def, "lists", lists, owner);
+   out.push("List values added: " + lists.length);
+   const haveCo = modRows_(def, "companies", true).map(r => String(r["Name"]).trim().toLowerCase());
+   const cos = WORK_SEED.companies.filter(c => haveCo.indexOf(c[0].toLowerCase()) === -1).map(c => ({ "Name": c[0], "Industry": c[1], "Address": c[2], "Website": c[3], "Shared": true }));
+   if (cos.length) modBulkInsert_(def, "companies", cos, owner);
+   out.push("Companies added: " + cos.length);
    out.push("Time sheet categories: " + modSeed_(def, "categories", WORK_SEED.categories.map(c => ({ "Category": c[0], "Account": c[1] })), owner));
    out.push("Profiles: " + modSeed_(def, "profiles", [{ "Person": "USR-1", "Employer": "Cajon Valley Union School District", "Form": "B-2CL", "Form Title": "Classified Employee Time Sheet", "Position Title": "Systems Analysts / Programmer" }], owner));
    if (workTasksOn_()) {

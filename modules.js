@@ -181,7 +181,10 @@
         break;
       default:
         input = '<input type="text" id="' + id + '" name="' + esc(f.name) + '" value="' + esc(v) + '"' + req +
-          (f.inputmode ? ' inputmode="' + esc(f.inputmode) + '"' : "") + (f.digits ? ' pattern="\\d{' + f.digits + '}" autocomplete="off"' : "") + '>';
+          (f.inputmode ? ' inputmode="' + esc(f.inputmode) + '"' : "") + (f.digits ? ' pattern="\\d{' + f.digits + '}" autocomplete="off"' : "") +
+          // Suggestions from a dropdown list, but anything can be typed (e.g. a job title).
+          (f.suggest && (f.options || []).length ? ' list="' + id + '_dl" autocomplete="off"' : "") + '>' +
+          (f.suggest && (f.options || []).length ? '<datalist id="' + id + '_dl">' + f.options.map(o => '<option value="' + esc(o) + '">').join("") + '</datalist>' : "");
     }
     return '<div class="field">' + lab + input + hint + '</div>';
   }
