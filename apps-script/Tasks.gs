@@ -169,6 +169,12 @@ function tasksAfterDone_(def, row, user) {
    if (/^work:/.test(key) && typeof workTaskDone_ === "function") {
       try { workTaskDone_(key.slice(5), user); } catch (e) { console.warn("Work entry not updated: " + e); }
    }
+   if (/^inventory:/.test(key) && typeof invTaskDone_ === "function") {
+      try { invTaskDone_(key.slice(10), user); } catch (e) { console.warn("Inventory entry not updated: " + e); }
+   }
+   if (/^home:/.test(key) && typeof homeTaskDone_ === "function") {
+      try { homeTaskDone_(key.slice(5), user); } catch (e) { console.warn("Home entry not updated: " + e); }
+   }
    if (/^financial:/.test(key) && typeof finTaskDone_ === "function") {
       try { finTaskDone_(key.slice(10), user); } catch (e) { console.warn("Financial entry not updated: " + e); }
    }

@@ -919,6 +919,16 @@ function finReport_(def, year) {
    try { if (on("work") && typeof workDef_ === "function") add("Work – receipts", modRows_(workDef_(), "receipts"), "Date", "Total"); } catch (e) { console.warn("Work report: " + e); }
    // Accident claims: costs minus payments received (net out of pocket; negative = paid back more).
    try { if (on("vehicles")) add("Vehicles – accident claims (net)", modRows_(vehiclesDef_(), "cmoney").map(m => ({ "Date": m["Date"], "Amount": (m["Kind"] === "Cost" ? 1 : -1) * (Number(m["Amount"]) || 0) })), "Date", "Amount"); } catch (e) { console.warn("Claims report: " + e); }
+   // Home Maintenance & Projects: payments on invoices plus DIY receipts; maintenance costs.
+   try {
+      if (on("home") && typeof homeDef_ === "function") {
+         const hd = homeDef_();
+         add("Home – projects & repairs", modRows_(hd, "payments").map(p => ({ "Date": p["Date"], "Amount": p["Amount"] })).concat(modRows_(hd, "receipts").map(r => ({ "Date": r["Date"], "Amount": r["Total"] }))), "Date", "Amount");
+         add("Home – maintenance", modRows_(hd, "mlog"), "Date", "Cost");
+      }
+   } catch (e) { console.warn("Home report: " + e); }
+   // Inventory: repairs not covered by a warranty.
+   try { if (on("inventory") && typeof inventoryDef_ === "function") add("Inventory – repairs", modRows_(inventoryDef_(), "repairs").filter(r => r["Covered"] !== true), "Date", "Cost"); } catch (e) { console.warn("Inventory report: " + e); }
    return { year: year, months: months, sections: sections, remaining: remaining, remainingTotal: sum(remaining), other: other, today: vehToday_() };
 }
 function finReportAction_(req, user) {

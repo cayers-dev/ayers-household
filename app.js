@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "50";
+  const APP_VERSION = "51";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -140,6 +140,10 @@
   const MODULE_ICON = { vehicles: "vehicles", hockey: "hockey", inventory: "inventory", financial: "financial",
                         tasks: "tasks", work: "work", home: "homeMaint", shopping: "shopping", pets: "pets" };
   const moduleIcon = key => ICONS[MODULE_ICON[key]] || ICONS.grid;
+  // A module whose key would clash with an app screen gets its own route ("home" is the Home screen).
+  const MODULE_ROUTE = { home: "house" };
+  const routeOf = key => MODULE_ROUTE[key] || key;
+  const moduleOfRoute = r => Object.keys(MODULE_ROUTE).find(k => MODULE_ROUTE[k] === r) || r;
 
   // What each role means, in plain words (Permissions screen and Account).
   const ROLE_TEXT = {
@@ -491,7 +495,7 @@
       case "log":     view = viewLog(); break;
       case "links":   view = viewLinks(); break;
       default:
-        view = MODULE_VIEWS[route.name] && state.modules.some(m => m.key === route.name)
+        view = MODULE_VIEWS[route.name] && state.modules.some(m => m.key === moduleOfRoute(route.name))
           ? MODULE_VIEWS[route.name](route.args) : viewHome();
     }
     const tab = ["users", "perms", "modules", "log", "links"].indexOf(route.name) !== -1 ? "admin" :
@@ -570,9 +574,9 @@
           '<p class="hint"><a href="#/tasks">See all tasks</a></p>'
       : '<div class="card"><div class="empty">' + (tasksOn ? 'Nothing due in the next 7 days. <a href="#/tasks">See all tasks</a>' : "Your task list shows here once the Tasks module is set up.") + '</div></div>';
     const tiles = state.modules.map(m => {
-      const built = m.status === "Active" && MODULE_VIEWS[m.key];
+      const built = m.status === "Active" && MODULE_VIEWS[routeOf(m.key)];
       const info = m.status === "Off" ? "Off (admins only)" : !built ? "Coming soon" : (m.summary || (m.role === "Admin" ? "" : m.role));
-      return tile(built ? "#/" + m.key : "#/module/" + encodeURIComponent(m.key), moduleIcon(m.key), m.name, info, built ? "" : "dim");
+      return tile(built ? "#/" + routeOf(m.key) : "#/module/" + encodeURIComponent(m.key), moduleIcon(m.key), m.name, info, built ? "" : "dim");
     }).join("");
     const html =
       section("Due soon", dueHtml, dueHead) +

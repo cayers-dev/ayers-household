@@ -113,6 +113,7 @@
     const req = f.required ? " required" : "";
     const lab = '<label for="' + id + '">' + label + (f.required ? ' <span class="req">*</span>' : "") + '</label>';
     const hint = f.hint ? '<div class="hint">' + esc(f.hint) + '</div>' : "";
+    if (f.hidden && f.readOnly) return "";   // kept by the server only (e.g. a link key), never shown
     if (opts.hidden) return '<input type="hidden" name="' + esc(f.name) + '" value="' + esc(v) + '">';
     if (f.type === "file") {
       const ro = f.readOnly || opts.readOnly;

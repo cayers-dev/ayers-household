@@ -1242,3 +1242,34 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .link-row a.body { color: inherit; text-decoration: none; min-width: 0; }
 .link-row a.body .title { color: var(--primary); word-break: break-word; }
 .link-row .link-btn { flex: none; }
+
+/* Inventory */
+.inv-search { margin: 0 0 8px; }
+.inv-search input { width: 100%; padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; }
+.inv-lines { display: flex; flex-direction: column; gap: 8px; }
+.inv-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); align-items: center; }
+.inv-line [data-l="Name"] { grid-column: 1 / 4; }
+.inv-line [data-l="Quantity"], .inv-line [data-l="Price"], .inv-line [data-l="Warranty Ends"] { grid-row: 3; }
+.inv-line [data-l="Brand"], .inv-line [data-l="Model"] { grid-row: 2; }
+.inv-line .icon-btn { grid-column: 4; grid-row: 1; width: 32px; height: 32px; }
+.inv-line input { min-width: 0; }
+.inv-rep-hero h2 { font-size: 30px; }
+.inv-room { margin: 14px 0 6px; font-size: 15px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.inv-rep-list { padding: 8px 14px 14px; }
+.inv-rep-item { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); break-inside: avoid; }
+.inv-rep-photo { width: 72px; height: 54px; object-fit: cover; border-radius: 8px; background: var(--surface-2); display: grid; place-items: center; color: var(--muted); }
+.inv-rep-photo svg { width: 28px; height: 28px; }
+.inv-rep-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.inv-rep-text span { color: var(--muted); }
+.inv-rep-val { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media print {
+  .no-print, .sort-bar, .inv-search { display: none !important; }
+  .inv-rep-item { border-color: #ccc; }
+}
+
+/* Home Maintenance & Projects */
+.hm-pays { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+.hm-pays > div { cursor: pointer; }
+.hm-inv .btn { flex: none; }
+.wk-line.hm-line .hm-l-inv { grid-column: 1 / -1; }
+.pt-sched a.body { color: inherit; text-decoration: none; }

@@ -95,7 +95,7 @@ function workDef_() {
                { name: "Amount", type: "money", readOnly: true },
                { name: "Rationale", type: "list", list: "Rationale" },
                { name: "Assigned To", type: "user" },
-               { name: "Add To Inventory", label: "Add to Inventory", type: "bool", hint: "Goes to Inventory once that module is built" },
+               { name: "Add To Inventory", label: "Add to Inventory", type: "bool", hint: "Waits in Inventory ▸ Add from receipts" },
                { name: "Sort", type: "number" }
             ] },
          companies: { tab: "Companies", label: "Companies", id: "Company ID", prefix: "CMP-", kind: "record", area: "applications", addNew: true,

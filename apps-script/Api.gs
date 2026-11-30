@@ -882,6 +882,8 @@ function coreDeclaredFolders_() {
       vehicles: typeof VEHICLES_FOLDERS !== "undefined" ? VEHICLES_FOLDERS : null,
       financial: typeof FIN_FOLDERS !== "undefined" ? FIN_FOLDERS : null,
       pets: typeof PETS_FOLDERS !== "undefined" ? PETS_FOLDERS : null,
-      work: typeof WORK_FOLDERS !== "undefined" ? WORK_FOLDERS : null
+      work: typeof WORK_FOLDERS !== "undefined" ? WORK_FOLDERS : null,
+      inventory: typeof INV_FOLDERS !== "undefined" ? Object.assign({}, INV_FOLDERS, { receipts: { id: INV_FIELD_FOLDERS["Receipt"], label: "Receipts" }, manuals: { id: INV_FIELD_FOLDERS["Manual File"], label: "Manuals" } }) : null,
+      home: typeof HOME_FOLDERS !== "undefined" ? HOME_FOLDERS : null
    };
 }

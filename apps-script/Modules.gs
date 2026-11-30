@@ -22,7 +22,7 @@
 // All module definitions, by key. (A function, not a top-level object, so
 // file load order in the Apps Script project never matters.)
 function modDefs_() {
-   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_() };
+   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_(), inventory: inventoryDef_(), home: homeDef_() };
 }
 
 const MOD_SYSTEM_COLS = ["Added By", "Added At", "Updated By", "Updated At", "Deleted", "Deleted By", "Deleted At"];
@@ -686,4 +686,54 @@ function modSeed_(def, tableKey, rows, user) {
    delete CORE_GRID[coreGridKey_(sheet)];
    modForget_(def, tableKey);
    return lines.length;
+}
+
+// ------------------------------------------------------------
+// Files for modules that list their Drive folders as { table: { id, label } } (Inventory, Home).
+// The file is saved to the table's folder, named "<nameOf(row)> – <label> – <date>", and its
+// link written to the field. Files are served only to people who can see a row that links them.
+// ------------------------------------------------------------
+const MOD_FILE_TYPES = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" };
+function modUploadTo_(def, folders, req, user, nameOf, dateOf) {
+   const t = modTableDef_(def, req.table);
+   const f = t.fields.find(x => x.name === req.field && x.type === "file");
+   if (!f || !folders[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   const row = modFind_(def, req.table, req.id);
+   modRequire_(user, def, t, "edit", row, {});
+   const file = req.file || {};
+   if (!MOD_FILE_TYPES[file.mimeType]) throw coreError_("INVALID", "Use a photo (JPG, PNG) or a PDF.");
+   const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
+   if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
+   if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
+   const label = typeof folders[req.table].label === "function" ? folders[req.table].label(row, f) : folders[req.table].label;
+   const name = (nameOf(row) + " – " + label + " – " + (dateOf(row) || vehToday_()))
+      .replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + MOD_FILE_TYPES[file.mimeType];
+   const saved = DriveApp.getFolderById(folders[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
+   saved.setDescription(row[t.id] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
+   const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";
+   modChange_(def, req.table, row, { [f.name]: url }, user, "Add file");
+   return { url: url, name: name };
+}
+function modClearFileOf_(def, req, user) {
+   const t = modTableDef_(def, req.table);
+   const f = t.fields.find(x => x.name === req.field && x.type === "file");
+   if (!f) throw coreError_("BAD_REQUEST", "That has no file.");
+   const row = modFind_(def, req.table, req.id);
+   modRequire_(user, def, t, "edit", row, {});
+   modChange_(def, req.table, row, { [f.name]: "" }, user, "Remove file");
+   return { cleared: true };
+}
+function modServeFile_(def, req, user) {
+   const fileId = String(req.fileId || "");
+   if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw coreError_("BAD_REQUEST", "Unknown file.");
+   modPrefetch_(def);
+   const found = Object.keys(def.tables).some(k => {
+      const t = def.tables[k], fields = t.fields.filter(f => f.type === "file").map(f => f.name);
+      if (!fields.length || !coreCan_(user, def.key, t.area, "view")) return false;
+      return modRows_(def, k).some(r => fields.some(n => String(r[n] || "").indexOf("/d/" + fileId + "/") !== -1));
+   });
+   if (!found) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
+   let blob;
+   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
+   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
 }
