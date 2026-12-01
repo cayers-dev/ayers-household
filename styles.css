@@ -1277,16 +1277,33 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 /* ---------- Drinks Tried ---------- */
 .drk-mine { margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
 .drk-types { margin-bottom: 4px; }
-.drk-rate { display: flex; flex-direction: column; gap: 6px; }
-.field .drk-r { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 15px; color: var(--text); }
-.field .drk-r input[type=radio] { margin: 0; padding: 0; width: 18px; height: 18px; min-height: 0; flex: none; border: 0; accent-color: var(--primary); }
-.drk-r:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
-.drk-r.good span { color: var(--good); } .drk-r.bad span { color: var(--danger); } .drk-r.warn span { color: #8a5a00; }
-@media (prefers-color-scheme: dark) { .drk-r.warn span { color: #f3c56b; } }
 .drk-findbox { display: flex; gap: 8px; margin: 0 0 12px; }
 .drk-findbox input { flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; }
 .drk-result { margin-bottom: 10px; }
 .drk-res-head { display: flex; gap: 12px; align-items: flex-start; }
 .drk-res-head .thumb { flex: none; }
 .drk-result .actions { margin-top: 10px; }
-#drk_newplace { margin-top: 8px; }
+#drk_newplace { margin: -4px 0 10px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.drk-namefield { position: relative; }
+.drk-sugg { border: 1px solid var(--border); border-top: 0; border-radius: 0 0 10px 10px; overflow: hidden; margin-top: -6px; background: var(--surface); }
+.drk-sugg button { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: 15px; cursor: pointer; }
+.drk-sugg button span { color: var(--muted); font-size: 13px; }
+.drk-sugg button.new { color: var(--primary); font-weight: 600; }
+.drk-picked, .drk-locked { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--primary-soft); font-size: 15px; }
+.drk-locked { flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 12px; }
+.drk-locked span, .drk-picked span { color: var(--muted); font-size: 13px; } .drk-picked b, .drk-locked b { color: var(--text); font-size: 15px; }
+.drk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.drk-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 7px 12px; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.drk-chip.on { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.drk-chip.more { color: var(--muted); }
+.drk-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.drk-rbtn { padding: 13px 8px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
+.drk-rbtn.good { color: var(--good); } .drk-rbtn.warn { color: #8a5a00; } .drk-rbtn.bad { color: var(--danger); } .drk-rbtn.want { border-style: dashed; color: var(--muted); }
+.drk-rbtn.on { border-color: currentColor; background: var(--primary-soft); }
+.drk-rbtn.plain.on, .drk-rbtn.edit.on { border-color: var(--primary); }
+.drk-rbtn.good.on { background: var(--good-soft); } .drk-rbtn.bad.on { background: var(--danger-soft); } .drk-rbtn.warn.on { background: #fff1d6; }
+@media (prefers-color-scheme: dark) { .drk-rbtn.warn { color: #f3c56b; } .drk-rbtn.warn.on { background: #3d2e10; } }
+.drk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.drk-two .field { min-width: 0; }
+.drk-more { margin: 4px 0 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+.drk-more summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; padding: 4px 0 10px; }

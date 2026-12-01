@@ -89,6 +89,7 @@ function drinksDef_() {
          upload:    { fn: drkUpload_, write: true },
          clearFile: { fn: (req, user) => modClearFileOf_(drinksDef_(), req, user), write: true },
          rate:      { fn: drkRate_, write: true },
+         log:       { fn: drkLog_, write: true },
          want:      { fn: drkWant_, write: true },
          find:      { fn: drkFind_ },
          saveFound: { fn: drkSaveFound_, write: true },
@@ -168,6 +169,47 @@ function drkRate_(req, user) {
    modRows_(def, "wants").filter(w => w["Drink ID"] === drink["Drink ID"] && w["Person"] === user.id).sort((a, b) => b._row - a._row)
       .forEach(w => modRemoveRow_(def, "wants", w));
    return { id: id };
+}
+
+// One step from the "Log a drink" form: the drink (picked, or new) and the person's rating
+// (or "want to try") together.
+// req: { drinkId? , drink?: { Name, Type, Brand, Flavor, Size, ABV, Price }, want?: true,
+//        tryId?, values?: { Date, Location, Rating, Buy Again, Notes } } -> { drinkId, tryId, created }
+function drkLog_(req, user) {
+   const def = drinksDef_(), t = def.tables.drinks;
+   let drinkId = String(req.drinkId || ""), created = false;
+   // Check the rating before anything is saved, so a mistake never leaves a drink without one.
+   if (!(req.want === true && !req.tryId)) {
+      const v = req.values || {};
+      if (DRK_RATINGS.indexOf(String(v["Rating"] || "")) === -1) throw coreError_("INVALID", "Pick how you liked it.");
+      if (v["Date"] && String(v["Date"]).slice(0, 10) > vehToday_()) throw coreError_("INVALID", "The date tried can't be in the future.");
+   }
+   if (drinkId) drkDrink_(def, drinkId);
+   else {
+      const d = req.drink || {};
+      const nm = String(d["Name"] || "").replace(/\s+/g, " ").trim();
+      if (!nm) throw coreError_("INVALID", "Type the drink's name.");
+      const br = drkKey_(d["Brand"]);
+      const same = modRows_(def, "drinks").filter(x => drkKey_(x["Name"]) === drkKey_(nm) && (!br || drkKey_(x["Brand"]) === br));
+      if (same.length === 1) drinkId = same[0]["Drink ID"];
+      else {
+         modRequire_(user, def, t, "add", null, d);
+         const raw = {};
+         ["Type", "Brand", "Flavor", "Size", "ABV", "Price"].forEach(k => { if (d[k] !== undefined && d[k] !== null && String(d[k]).trim() !== "") raw[k] = d[k]; });
+         raw["Name"] = nm;
+         let values = modClean_(def, t, raw, user, null);
+         values = drkBeforeSave_("drinks", values, null, user);
+         modCheckRequired_(t, values);
+         drinkId = modInsert_(def, "drinks", values, user);
+         created = true;
+      }
+   }
+   if (req.want === true && !req.tryId) {
+      drkWant_({ drinkId: drinkId, on: true, source: "Logged as want to try" }, user);
+      return { drinkId: drinkId, tryId: "", created: created, want: true };
+   }
+   const r = drkRate_({ drinkId: drinkId, tryId: req.tryId, values: req.values || {} }, user);
+   return { drinkId: drinkId, tryId: r.id, created: created };
 }
 
 // req: { drinkId, on: true|false, source? } -> on or off the person's Want to Try list.

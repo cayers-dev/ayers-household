@@ -103,7 +103,7 @@
     const myWants = all.filter(d => iWant(d["Drink ID"]));
     const tried = all.filter(d => !(iWant(d["Drink ID"]) && !latest(d["Drink ID"])[me()]));
     const ai = D().ai || {};
-    const tiles = (can("drinks", "add") ? tileBtn('href="#/drinks" role="button" data-mod-add="drinks"', IC.plus, "Add drink", "Then rate it") +
+    const tiles = (can("drinks", "add") ? tileBtn('href="#/drinks" role="button" data-drk="log"', IC.plus, "Log a drink", "Drink, rating, when and where") +
       tileBtn('href="#/drinks/find"', IC.can, "Find canned versions", ai.ready ? ai.left + (ai.left === 1 ? " AI search" : " AI searches") + " left today" : "AI search not set up yet") : "");
     const types = (ctx.schema("drinks").fields.find(f => f.name === "Type").options || []).filter(t => all.some(d => d["Type"] === t));
     const chips = types.length > 1 ? '<div class="segmented drk-types" data-no-swipe>' + [""].concat(types).map(t => '<button type="button" class="' + (dv.type === t ? "on" : "") + '" data-drk="type" data-v="' + esc(t) + '">' + esc(t || "All") + '</button>').join("") + '</div>' : "";
@@ -111,7 +111,7 @@
     const myRank = d => { const m = latest(d["Drink ID"])[me()]; return m ? RATINGS.indexOf(m["Rating"]) : 9; };
     const lastTried = d => (triesOf(d["Drink ID"])[0] || {})["Date"] || "";
     const list = M.sortList({ key: "drinks:list", rows: tried.filter(match), rowHtml: d => drinkRow(d), def: "mine", tie: d => d["Name"], noun: "drink",
-      empty: q || dv.type ? "No drinks match." : "No drinks yet. Add one you've tried and rate it.",
+      empty: q || dv.type ? "No drinks match." : "No drinks yet. Tap Log a drink to add one.",
       options: [{ k: "mine", label: "My rating", group: d => { const m = latest(d["Drink ID"])[me()]; return m ? m["Rating"] : "Not rated by me"; }, groupOrder: RATINGS.concat(["Not rated by me"]) },
         { k: "type", label: "Type", group: d => d["Type"] || "(no type)" }, { k: "name", label: "Name", value: d => d["Name"] },
         { k: "recent", label: "Last tried", value: d => lastTried(d), dir: "desc" }, { k: "brand", label: "Brand", group: d => d["Brand"] || "(no brand)" }] });
@@ -134,13 +134,12 @@
     const L = latest(id), mine = L[me()];
     const parent = d["Canned Of"] ? byId("drinks", d["Canned Of"]) : null;
     const btns = [can("tries", "add") ? '<button class="btn primary" data-drk="rate" data-id="' + esc(id) + '">' + (mine ? "Rate again" : "Rate it") + '</button>' : "",
-      !mine && can("wants", "add") ? '<button class="btn" data-drk="want" data-id="' + esc(id) + '" data-on="' + (iWant(id) ? "0" : "1") + '">' + (iWant(id) ? "Not on my want to try" : "Want to try") + '</button>' : "",
       can("drinks", "add") ? '<a class="btn" href="#/drinks/find/' + encodeURIComponent(id) + '">Find canned versions</a>' : "",
       D().shopping ? '<button class="btn" data-drk="shop" data-id="' + esc(id) + '">Add to shopping</button>' : "",
       can("drinks", "edit", d) ? '<button class="btn" data-mod-edit="drinks" data-id="' + esc(id) + '">Edit</button>' : ""].filter(Boolean).join("");
     const head = '<div class="card hero vh-hero">' + (d["Label Photo"] ? M.fileHtml(ctx, d["Label Photo"], "vh-photo") : "") +
       '<h2>' + esc(d["Name"]) + '</h2><div class="meta">' + esc([d["Drink ID"], d["Brand"], d["Type"]].filter(Boolean).join(" · ")) + '</div>' +
-      (mine ? '<div class="drk-mine">Your rating: ' + pill(mine["Rating"]) + (mine["Buy Again"] === true ? ' <span class="pill good">Buy again</span>' : "") + '</div>' : iWant(id) ? '<div class="drk-mine"><span class="pill">On your want to try list</span></div>' : "") +
+      (mine ? '<div class="drk-mine">Your rating: ' + pill(mine["Rating"]) + (mine["Buy Again"] === true ? ' <span class="pill good">Buy again</span>' : "") + '</div>' : iWant(id) ? '<div class="drk-mine"><span class="pill">On your want to try list</span><button class="link-btn" data-drk="want" data-id="' + esc(id) + '" data-on="0">Remove</button></div>' : "") +
       (btns ? '<div class="actions">' + btns + '</div>' : "") + '</div>';
     const people = Object.keys(L).sort((a, b) => (a === me() ? -1 : b === me() ? 1 : RATINGS.indexOf(L[a]["Rating"]) - RATINGS.indexOf(L[b]["Rating"])));
     const wanters = wantsOf(id).filter(w => !L[w["Person"]]);
@@ -164,42 +163,147 @@
     return { title: d["Name"], back: true, html: html };
   }
 
-  // Rate it: date, optional place (or a new one), rating, buy again, notes.
-  function rateForm(drinkId, tryId) {
-    const d = byId("drinks", drinkId), t = tryId ? byId("tries", tryId) : null;
-    if (!d) return;
+  // ------------------------------------------------------------------
+  // Log a drink: the drink and your rating in one step. opts: { drinkId?, tryId?, keep? }
+  //   drinkId  the drink is already chosen (Rate again from its page)
+  //   tryId    change one of your own ratings
+  //   keep     { Date, Location } carried over by "Save + another"
+  // ------------------------------------------------------------------
+  // Places you used most recently first, then the rest A–Z.
+  function placesInOrder() {
+    const all = (ctx.schema("tries").fields.find(f => f.name === "Location").options || []).slice();
+    const recent = [];
+    rows("tries").filter(t => t["Location"]).sort((a, b) => String(b["Date"]).localeCompare(String(a["Date"])) || String(b["Try ID"]).localeCompare(String(a["Try ID"]), undefined, { numeric: true }))
+      .forEach(t => { if (recent.indexOf(t["Location"]) === -1 && all.indexOf(t["Location"]) !== -1) recent.push(t["Location"]); });
+    const top = recent.slice(0, 5);
+    return { top: top, rest: all.filter(p => top.indexOf(p) === -1).sort((a, b) => a.localeCompare(b)) };
+  }
+  function logForm(opts) {
+    opts = opts || {};
+    const t = opts.tryId ? byId("tries", opts.tryId) : null;
+    const lockedId = t ? t["Drink ID"] : opts.drinkId || "";
+    const locked = lockedId ? byId("drinks", lockedId) : null;
+    if (lockedId && !locked) return;
+    const keep = opts.keep || {};
+    const v = t || { "Date": keep["Date"] || M.isoDay(new Date()), "Location": keep["Location"] || "" };
     const NEWP = "__newplace__";
-    const places = (ctx.schema("tries").fields.find(f => f.name === "Location").options || []);
-    const cur = t ? t["Location"] || "" : "";
-    const v = t || { "Date": M.isoDay(new Date()) };
-    const body = '<div class="field"><label for="drk_date">Date tried <span class="req">*</span></label><input type="date" id="drk_date" name="Date" required max="' + esc(D().today) + '" value="' + esc(String(v["Date"] || "").slice(0, 10)) + '"></div>' +
-      '<div class="field"><label for="drk_loc">Location tried</label><select id="drk_loc" name="Location"><option value=""></option>' +
-      (cur && places.indexOf(cur) === -1 ? '<option selected>' + esc(cur) + '</option>' : "") +
-      places.map(p => '<option' + (p === cur ? " selected" : "") + '>' + esc(p) + '</option>').join("") + '<option value="' + NEWP + '">＋ New place…</option></select>' +
-      '<input type="text" name="NewPlace" id="drk_newplace" placeholder="Restaurant, bar, friend\'s house…" maxlength="80" hidden aria-label="New place"><div class="hint">Optional</div></div>' +
-      '<div class="field"><label>How did you like it? <span class="req">*</span></label><div class="drk-rate" role="radiogroup">' +
-      RATINGS.map((r, i) => '<label class="drk-r ' + (RCLASS[r] || "plain") + '"><input type="radio" name="Rating" value="' + esc(r) + '"' + (v["Rating"] === r ? " checked" : "") + (i === 0 ? " required" : "") + '><span>' + esc(r) + '</span></label>').join("") + '</div></div>' +
-      '<div class="field"><label class="check"><input type="checkbox" name="Buy Again"' + (v["Buy Again"] === true ? " checked" : "") + '> I\'d buy it again</label></div>' +
-      '<div class="field"><label for="drk_notes">Notes</label><input type="text" id="drk_notes" name="Notes" value="' + esc(v["Notes"] || "") + '" placeholder="Too sweet, better cold…"></div>' +
+    const pl = placesInOrder(), cur = v["Location"] || "";
+    const opt = p => '<option' + (p === cur ? " selected" : "") + '>' + esc(p) + '</option>';
+    // Types the family logs most come first; the rest sit behind More….
+    const typeList = ctx.schema("drinks").fields.find(f => f.name === "Type").options || [];
+    const used = ty => rows("drinks").filter(d => d["Type"] === ty).length;
+    const types = typeList.slice().sort((a, b) => used(b) - used(a) || typeList.indexOf(a) - typeList.indexOf(b));
+    const chips = types.map((ty, i) => '<button type="button" class="drk-chip" data-ty="' + esc(ty) + '"' + (i >= 4 ? " hidden" : "") + '>' + esc(ty) + '</button>').join("") +
+      (types.length > 4 ? '<button type="button" class="drk-chip more" data-ty-more>More…</button>' : "");
+    const head = locked ? '<div class="drk-locked"><b>' + esc(locked["Name"]) + '</b>' + (sub(locked) ? '<span>' + esc(sub(locked)) + '</span>' : "") + '</div>' :
+      '<div class="field drk-namefield"><label for="drk_name">Drink <span class="req">*</span></label>' +
+      '<input type="text" id="drk_name" autocomplete="off" maxlength="120" placeholder="Margarita, Hazy IPA, rosé…" aria-autocomplete="list">' +
+      '<div class="drk-sugg" hidden></div><div class="drk-picked" hidden></div></div>';
+    const newDrink = '<div data-newdrink>' +
+      '<div class="field"><label>Type</label><div class="drk-chips">' + chips + '</div></div></div>';
+    const body = head + (locked ? "" : newDrink) +
+      '<div class="field"><label>How was it? <span class="req">*</span></label><div class="drk-rates">' +
+      RATINGS.map(r => '<button type="button" class="drk-rbtn ' + (RCLASS[r] || "plain") + (v["Rating"] === r ? " on" : "") + '" data-rate="' + esc(r) + '">' + esc(r) + '</button>').join("") +
+      (t ? "" : '<button type="button" class="drk-rbtn want" data-rate="__want__">Want to try</button>') + '</div></div>' +
+      '<div data-tried><div class="drk-two"><div class="field"><label for="drk_date">When</label><input type="date" id="drk_date" name="Date" max="' + esc(D().today) + '" value="' + esc(String(v["Date"] || "").slice(0, 10)) + '"></div>' +
+      '<div class="field"><label for="drk_loc">Where</label><select id="drk_loc" name="Location"><option value=""></option>' +
+      (cur && pl.top.indexOf(cur) === -1 && pl.rest.indexOf(cur) === -1 ? '<option selected>' + esc(cur) + '</option>' : "") +
+      (pl.top.length ? '<optgroup label="Recent">' + pl.top.map(opt).join("") + '</optgroup><optgroup label="All places">' + pl.rest.map(opt).join("") + '</optgroup>' : pl.rest.map(opt).join("")) +
+      '<option value="' + NEWP + '">＋ New place…</option></select></div></div>' +
+      '<input type="text" name="NewPlace" id="drk_newplace" placeholder="Restaurant, bar, friend\'s house…" maxlength="80" hidden aria-label="New place">' +
+      '<div class="field"><label class="check"><input type="checkbox" id="drk_again"' + (v["Buy Again"] === true ? " checked" : "") + '> Buy again</label></div></div>' +
+      '<details class="drk-more"' + (t && t["Notes"] ? " open" : "") + '><summary>' + (locked ? "Notes" : "Label photo, brand, flavor, ABV, notes…") + '</summary>' +
+      (locked ? "" : '<div data-newdrink><div class="field"><label>Label photo</label>' + M.filePicker("Label Photo", "Take or add a photo") + '</div>' +
+        '<div class="drk-two"><div class="field"><label for="drk_brand">Brand</label><input type="text" id="drk_brand" data-d="Brand" maxlength="80"></div>' +
+        '<div class="field"><label for="drk_flavor">Flavor</label><input type="text" id="drk_flavor" data-d="Flavor" maxlength="80"></div></div>' +
+        '<div class="drk-two"><div class="field"><label for="drk_size">Size</label><input type="text" id="drk_size" data-d="Size" maxlength="60" placeholder="12 oz can"></div>' +
+        '<div class="field"><label for="drk_abv">ABV %</label><input type="number" id="drk_abv" data-d="ABV" step="any" min="0" max="100" inputmode="decimal"></div></div>' +
+        '<div class="field"><label for="drk_price">Price</label><div class="suffix-wrap money-wrap"><span class="prefix">$</span><input type="number" id="drk_price" data-d="Price" step="0.01" inputmode="decimal"></div></div></div>') +
+      '<div class="field"><label for="drk_notes">Notes about this time</label><input type="text" id="drk_notes" name="Notes" maxlength="200" value="' + esc(v["Notes"] || "") + '" placeholder="Too sweet, better cold…"></div></details>' +
       (t ? '<div class="danger-zone"><button type="button" class="btn danger" data-drk-del>Delete this rating</button></div>' : "");
+    let picked = "", rating = v["Rating"] || "", type = "", another = false, formEl;
     C.openSheet({
-      title: (t ? "Change rating · " : "Rate · ") + d["Name"], body: body, submitLabel: "Save",
+      title: t ? "Change your rating" : locked ? "Rate · " + locked["Name"] : "Log a drink", body: body, submitLabel: "Save",
       onReady: (form, close) => {
+        formEl = form;
+        M.wireFiles(ctx, form, null);
+        const name = $("#drk_name", form), sugg = $(".drk-sugg", form), pk = $(".drk-picked", form);
+        const tried = $("[data-tried]", form);
+        const showNew = on => form.querySelectorAll("[data-newdrink]").forEach(el => { el.hidden = !on; });
+        // Typing a name: drinks already in the list come up; picking one rates that drink.
+        const pick = id => {
+          const d = byId("drinks", id); if (!d) return;
+          picked = id; name.value = d["Name"]; name.hidden = true; sugg.hidden = true;
+          pk.innerHTML = '<span><b>' + esc(d["Name"]) + '</b> ' + esc([d["Brand"], d["Type"]].filter(Boolean).join(" · ")) + ' · already logged</span><button type="button" class="link-btn" data-unpick>Change</button>';
+          pk.hidden = false; showNew(false);
+        };
+        if (name) {
+          name.addEventListener("input", () => {
+            const q = name.value.trim().toLowerCase();
+            if (!q) { sugg.hidden = true; return; }
+            const hits = rows("drinks").filter(d => [d["Name"], d["Brand"], d["Flavor"]].some(x => String(x || "").toLowerCase().indexOf(q) !== -1))
+              .sort((a, b) => (String(a["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) - (String(b["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) || String(a["Name"]).localeCompare(String(b["Name"]))).slice(0, 6);
+            const exact = hits.some(d => String(d["Name"]).toLowerCase() === q);
+            sugg.innerHTML = hits.map(d => '<button type="button" data-pick="' + esc(d["Drink ID"]) + '"><b>' + esc(d["Name"]) + '</b> <span>' + esc([d["Brand"], d["Type"]].filter(Boolean).join(" · ")) + '</span></button>').join("") +
+              (exact ? "" : '<button type="button" class="new" data-newname>＋ New drink “' + esc(name.value.trim()) + '”</button>');
+            sugg.hidden = false;
+          });
+          sugg.addEventListener("click", e => {
+            const b = e.target.closest("[data-pick]"); if (b) { pick(b.dataset.pick); return; }
+            if (e.target.closest("[data-newname]")) { sugg.hidden = true; }
+          });
+          pk.addEventListener("click", e => { if (!e.target.closest("[data-unpick]")) return; picked = ""; pk.hidden = true; name.hidden = false; showNew(true); name.focus(); name.select(); });
+          setTimeout(() => name.focus(), 50);
+        }
+        form.addEventListener("click", e => {
+          const r = e.target.closest("[data-rate]");
+          if (r) {
+            rating = r.dataset.rate;
+            form.querySelectorAll("[data-rate]").forEach(b => b.classList.toggle("on", b === r));
+            tried.hidden = rating === "__want__";
+          }
+          const c = e.target.closest("[data-ty]");
+          if (c) { type = type === c.dataset.ty ? "" : c.dataset.ty; form.querySelectorAll("[data-ty]").forEach(b => b.classList.toggle("on", b.dataset.ty === type)); }
+          if (e.target.closest("[data-ty-more]")) { form.querySelectorAll("[data-ty]").forEach(b => { b.hidden = false; }); e.target.closest("[data-ty-more]").remove(); }
+        });
         const sel = $("#drk_loc", form), np = $("#drk_newplace", form);
         sel.addEventListener("change", () => { np.hidden = sel.value !== NEWP; if (!np.hidden) np.focus(); });
+        // Save + another (new logs only): saves, then a fresh form keeps the date and place.
+        if (!t && !locked) {
+          const foot = $(".sheet-foot", form);
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "btn"; b.textContent = "Save + another"; b.dataset.another = "1";
+          foot.insertBefore(b, foot.lastElementChild);
+          b.addEventListener("click", () => { another = true; form.requestSubmit(); });
+        }
         const del = $("[data-drk-del]", form);
         if (del) del.addEventListener("click", async () => {
           if (!(await M.confirmSheet({ title: "Delete this rating?", message: "Your " + t["Rating"] + " from " + day(t["Date"]) + " goes away.", submitLabel: "Delete", danger: true }))) return;
-          try { await ctx.save("modDelete", { table: "tries", id: tryId }, "Rating deleted"); close(); } catch (err) { toast(err.message, true); }
+          try { await ctx.save("modDelete", { table: "tries", id: opts.tryId }, "Rating deleted"); close(); } catch (err) { toast(err.message, true); }
         });
       },
       onSubmit: async (vals, form) => {
-        const rating = (form.querySelector('input[name="Rating"]:checked') || {}).value;
-        if (!rating) throw new Error("Pick how you liked it.");
-        let loc = vals["Location"] === NEWP ? String(vals["NewPlace"] || "").trim() : vals["Location"];
-        if (vals["Location"] === NEWP && !loc) throw new Error("Type the new place, or pick one from the list.");
-        const values = { "Date": vals["Date"], "Location": loc || "", "Rating": rating, "Buy Again": !!form.querySelector('input[name="Buy Again"]').checked, "Notes": vals["Notes"] || "" };
-        await ctx.save("drinks.rate", { drinkId: drinkId, tryId: tryId || undefined, values: values }, t ? "Rating changed" : "Rated");
+        const again = another; another = false;
+        const nm = locked ? "" : String(($("#drk_name", form) || {}).value || "").trim();
+        if (!locked && !picked && !nm) throw new Error("Type the drink's name.");
+        if (!rating) throw new Error("Pick how it was (or Want to try).");
+        const want = rating === "__want__";
+        const loc = vals["Location"] === NEWP ? String(vals["NewPlace"] || "").trim() : vals["Location"];
+        if (!want && vals["Location"] === NEWP && !loc) throw new Error("Type the new place, or pick one from the list.");
+        const payload = { tryId: opts.tryId || undefined };
+        if (locked) payload.drinkId = lockedId;
+        else if (picked) payload.drinkId = picked;
+        else {
+          payload.drink = { "Name": nm, "Type": type };
+          form.querySelectorAll("[data-d]").forEach(i => { if (i.value !== "") payload.drink[i.dataset.d] = i.value; });
+        }
+        if (want) payload.want = true;
+        else payload.values = { "Date": vals["Date"] || M.isoDay(new Date()), "Location": loc || "", "Rating": rating, "Buy Again": !!$("#drk_again", form).checked, "Notes": vals["Notes"] || "" };
+        const res = await ctx.save("drinks.log", payload, r => want ? "On your want to try list" : t ? "Rating changed" : (r && r.created ? "Drink added and rated" : "Rated"));
+        if (!res) return false;
+        const pickedFile = M.pickedFiles(formEl).find(p => p.field === "Label Photo");
+        if (pickedFile && res.created) { try { await M.uploadFile(ctx, "drinks", res.drinkId, "Label Photo", pickedFile.file); C.render(); } catch (err) { toast(err.message, true); } }
+        if (again) setTimeout(() => logForm({ keep: { "Date": vals["Date"], "Location": want ? "" : loc } }), 50);
         return true;
       }
     });
@@ -302,8 +406,9 @@
     switch (d.drk) {
       case "retry": dv.error = ""; C.render(); break;
       case "type": dv.type = d.v; C.render(); break;
-      case "rate": rateForm(d.id, ""); break;
-      case "edit-try": { const t = byId("tries", d.id); if (t) rateForm(t["Drink ID"], d.id); break; }
+      case "log": e.preventDefault(); logForm({}); break;
+      case "rate": logForm({ drinkId: d.id }); break;
+      case "edit-try": logForm({ tryId: d.id }); break;
       case "refind": runFind(d.id, ""); break;
       case "want":
         try { await ctx.save("drinks.want", { drinkId: d.id, on: d.on === "1" }, d.on === "1" ? "On your want to try list" : "Off your want to try list"); } catch (err) { toast(err.message, true); }
