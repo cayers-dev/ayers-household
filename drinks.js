@@ -178,6 +178,31 @@
     const top = recent.slice(0, 5);
     return { top: top, rest: all.filter(p => top.indexOf(p) === -1).sort((a, b) => a.localeCompare(b)) };
   }
+  // Saves a Log a drink form. A server that doesn't have drinks.log yet gets the same thing in steps
+  // (add the drink, then rate it or mark it want to try).
+  async function logSave(payload, msg) {
+    try { return await ctx.save("drinks.log", payload, msg); }
+    catch (err) {
+      if (err.code !== "BAD_REQUEST" || !/Unknown action/i.test(err.message || "")) throw err;
+    }
+    let drinkId = payload.drinkId || "", created = false;
+    if (!drinkId) {
+      const nm = String(payload.drink["Name"]).trim().toLowerCase();
+      const same = rows("drinks").filter(d => String(d["Name"]).trim().toLowerCase() === nm);
+      if (same.length === 1) drinkId = same[0]["Drink ID"];
+      else {
+        const vals = {};
+        Object.keys(payload.drink).forEach(k => { if (payload.drink[k] !== "" && payload.drink[k] !== undefined) vals[k] = payload.drink[k]; });
+        C.busy(true);
+        try { drinkId = (await C.api("modAdd", { module: "drinks", table: "drinks", values: vals })).id; } finally { C.busy(false); }
+        created = true;
+      }
+    }
+    const r = { drinkId: drinkId, created: created };
+    if (payload.want) await ctx.save("drinks.want", { drinkId: drinkId, on: true }, msg(Object.assign({ want: true }, r)));
+    else r.tryId = (await ctx.save("drinks.rate", { drinkId: drinkId, tryId: payload.tryId, values: payload.values }, msg(r))).id;
+    return r;
+  }
   function logForm(opts) {
     opts = opts || {};
     const t = opts.tryId ? byId("tries", opts.tryId) : null;
@@ -299,7 +324,7 @@
         }
         if (want) payload.want = true;
         else payload.values = { "Date": vals["Date"] || M.isoDay(new Date()), "Location": loc || "", "Rating": rating, "Buy Again": !!$("#drk_again", form).checked, "Notes": vals["Notes"] || "" };
-        const res = await ctx.save("drinks.log", payload, r => want ? "On your want to try list" : t ? "Rating changed" : (r && r.created ? "Drink added and rated" : "Rated"));
+        const res = await logSave(payload, r => want ? "On your want to try list" : t ? "Rating changed" : (r && r.created ? "Drink added and rated" : "Rated"));
         if (!res) return false;
         const pickedFile = M.pickedFiles(formEl).find(p => p.field === "Label Photo");
         if (pickedFile && res.created) { try { await M.uploadFile(ctx, "drinks", res.drinkId, "Label Photo", pickedFile.file); C.render(); } catch (err) { toast(err.message, true); } }
