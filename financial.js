@@ -405,22 +405,27 @@
 
   function viewHome() {
     const t = today(), days = fin.days || D().days, until = addDays(t, days);
-    const ym = t.slice(0, 7), tot = monthTotals(ym);
+    // This month or next month (the switch on the month card).
+    const cur = t.slice(0, 7), nxt = (+cur.slice(5, 7) === 12 ? (+cur.slice(0, 4) + 1) + "-01" : cur.slice(0, 5) + String(+cur.slice(5, 7) + 1).padStart(2, "0"));
+    const isNext = fin.monthView === 1, ym = isNext ? nxt : cur, tot = monthTotals(ym);
     const stats = [];
     if (see("income")) stats.push(["Income", money(tot.income)]);
     if (see("bills")) {
-      // Bills split three ways: paid this month, still to come this month, and overdue (any month).
+      // Bills split three ways: paid in the month, still to come in the month, and overdue (any month, as of today).
       const bl = rows("entries").filter(e => e["Status"] !== "Skipped");
       const amt = list => list.reduce((x, e) => x + (Number(e["Amount"]) || 0), 0);
-      const thisMonth = bl.filter(e => String(e["Due Date"]).slice(0, 7) === ym);
+      const inMonth = bl.filter(e => String(e["Due Date"]).slice(0, 7) === ym);
       const overdue = amt(bl.filter(e => unpaid(e) && e["Due Date"] < t));
-      stats.push(["Paid bills", money(amt(thisMonth.filter(e => e["Status"] === KINDS.bills.paid)))]);
-      stats.push(["Upcoming bills", money(amt(thisMonth.filter(e => unpaid(e) && e["Due Date"] >= t)))]);
+      stats.push(["Paid bills", money(amt(inMonth.filter(e => e["Status"] === KINDS.bills.paid)))]);
+      stats.push(["Upcoming bills", money(amt(inMonth.filter(e => unpaid(e) && e["Due Date"] >= t)))]);
       stats.push(["Overdue bills", money(overdue), overdue > 0 ? "neg" : ""]);
     }
     if (see("income") && see("bills")) stats.push(["Left", money(tot.income - tot.bills), tot.income - tot.bills < 0 ? "neg" : ""]);
-    const hero = stats.length ? '<div class="card hero fin-month"><div class="meta">' + esc(monthName(ym)) + '</div><div class="fin-stats">' +
-      stats.map(s => '<div class="fin-stat ' + (s[2] || "") + '"><span>' + esc(s[0]) + '</span><b>' + esc(s[1]) + '</b></div>').join("") + '</div></div>' : "";
+    const mswitch = '<div class="fin-mswitch" role="group" aria-label="Month">' +
+      [[0, "This month", cur], [1, "Next month", nxt]].map(x => '<button type="button" class="' + ((fin.monthView || 0) === x[0] ? "on" : "") + '" data-fin="mview" data-v="' + x[0] + '" aria-pressed="' + ((fin.monthView || 0) === x[0]) + '">' + esc(x[1]) + ' <span>' + esc(monthName(x[2]).slice(0, 3)) + '</span></button>').join("") + '</div>';
+    const hero = stats.length ? '<div class="card hero fin-hero"><div class="fin-mtop"><div class="meta">' + esc(monthName(ym)) + '</div>' + mswitch + '</div><div class="fin-stats">' +
+      stats.map(s => '<div class="fin-stat ' + (s[2] || "") + '"><span>' + esc(s[0]) + '</span><b>' + esc(s[1]) + '</b></div>').join("") + '</div>' +
+      (isNext && see("bills") ? '<div class="hint fin-mnote">Overdue is as of today.</div>' : "") + '</div>' : "";
     const choices = [3, 7, 14, 30, 60, 90];
     if (choices.indexOf(days) === -1) choices.push(days);
     const win = '<div class="fin-window"><label for="fin_days">Show the next</label><select id="fin_days" data-fin="days">' +
@@ -904,6 +909,7 @@
     const d = el.dataset;
     switch (d.fin) {
       case "retry": fin.error = ""; C.render(); break;
+      case "mview": fin.monthView = Number(d.v) || 0; C.render(); break;
       case "toggle": fin.open[d.key] = !fin.open[d.key]; C.render(); break;
       case "lk-clear": {
         const box = el.closest(".fin-lookup"), i = box.querySelector("[data-fin-lookup]");

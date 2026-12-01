@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "53";
+  const APP_VERSION = "54";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -402,6 +402,15 @@
   // ------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------
+  // Inside a module, every screen but the module's own home gets a button back to that home
+  // (the module's icon), so you never have to tap Back through several screens.
+  function modHomeBtn(route) {
+    if (!MODULE_VIEWS[route.name] || !route.args.length) return "";
+    const key = moduleOfRoute(route.name), m = state.modules.find(x => x.key === key);
+    if (!m) return "";
+    return '<a class="icon-btn mod-home-btn" href="#/' + route.name + '" aria-label="' + esc(m.name) + ' home" title="' + esc(m.name) + ' home">' + moduleIcon(key) + '</a>';
+  }
+
   function render() {
     if (state.booting) {
       $("#app").innerHTML = '<div class="signin"><img src="icons/icon-192.png" alt=""><h1>Ayers Household</h1><div class="spinner"></div></div>';
@@ -507,6 +516,7 @@
         (view.back ? '<button class="icon-btn" data-act="back" aria-label="Back">' + ICONS.back + '</button>' : '<span style="width:6px"></span>') +
         '<h1>' + esc(view.title) + '</h1>' +
         (view.back && !view.noStep ? stepNavHtml(state.step = stepFor(location.hash)) : (state.step = null, "")) +
+        modHomeBtn(route) +
         '<button class="icon-btn" data-act="refresh" aria-label="Refresh">' + ICONS.refresh + '</button>' +
       '</header>' +
       '<main class="view' + (view.wide ? " wide" : "") + '">' + view.html + '</main>' +
