@@ -875,8 +875,14 @@ function workSetup() {
    out.push("Companies added: " + cos.length);
    out.push("Time sheet categories: " + modSeed_(def, "categories", WORK_SEED.categories.map(c => ({ "Category": c[0], "Account": c[1] })), owner));
    out.push("Profiles: " + modSeed_(def, "profiles", [{ "Person": "USR-1", "Employer": "Cajon Valley Union School District", "Form": "B-2CL", "Form Title": "Classified Employee Time Sheet", "Position Title": "Systems Analysts / Programmer" }], owner));
-   out.push("Jobs given their application's date: " + workMoveDatesToJobs_(owner));
-   out.push("Log entries linked to their job: " + workCommsToJobs_(owner));
+   // One-time moves from the older layout (dates on applications, log not on jobs): done once, so
+   // jobs added later to an older application don't pick up its old details.
+   const props = PropertiesService.getScriptProperties();
+   if (props.getProperty("WORK_JOBS_MOVED") !== "1") {
+      out.push("Jobs given their application's date: " + workMoveDatesToJobs_(owner));
+      out.push("Log entries linked to their job: " + workCommsToJobs_(owner));
+      props.setProperty("WORK_JOBS_MOVED", "1");
+   }
    if (workTasksOn_()) {
       const td = tasksDef_();
       if (!modListValues_(td, "Category").some(v => v.value === "Work")) { modBulkInsert_(td, "lists", [{ "List": "Category", "Value": "Work", "Sort": "" }], owner); out.push("Tasks category added: Work"); }
