@@ -93,7 +93,7 @@
       if ((t === "applications" || t === "comms") && name === "Follow Up Done") return !row;
       return false;
     },
-    formOpts: t => ({ jobs: { hide: ["Application ID"] }, comms: { hide: ["Application ID"] }, contacts: {} }[t] || {}),
+    formOpts: t => ({ jobs: { hide: ["Application ID"] }, comms: { hide: ["Application ID", "Job ID"] }, contacts: {} }[t] || {}),
     onFormReady: (t, form, row) => {
       if (t === "entries") wireEntryForm(form);
       if (t === "comms") {
@@ -457,7 +457,7 @@
     const out = [];
     if (a["Follow Up Date"] && a["Follow Up Done"] !== true) out.push({ table: "applications", id: a["Application ID"], date: a["Follow Up Date"], text: "Follow up" });
     rows("comms").filter(c => c["Application ID"] === a["Application ID"] && c["Follow Up Date"] && c["Follow Up Done"] !== true)
-      .forEach(c => out.push({ table: "comms", id: c["Log ID"], date: c["Follow Up Date"], text: "Follow up: " + String(c["Summary"] || "").slice(0, 60) }));
+      .forEach(c => { const j = c["Job ID"] ? byId("jobs", c["Job ID"]) : null; out.push({ table: "comms", id: c["Log ID"], job: j ? j["Job ID"] : "", date: c["Follow Up Date"], text: "Follow up" + (j ? " · " + j["Job Title"] : "") + ": " + String(c["Summary"] || "").slice(0, 60) }); });
     return out.sort((x, y) => String(x.date).localeCompare(String(y.date)));
   }
   const nextFu = a => followUps(a)[0];
@@ -516,9 +516,43 @@
 
   function jobRow(j, edit) {
     const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(j["Job ID"]) + '" aria-label="Status of ' + esc(j["Job Title"]) + '">' + listVals("Application Status").map(s => '<option' + (s === j["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + '</select>' : statusPill(j["Status"]);
-    return '<div class="list-item wk-job' + (inactive(j["Status"]) ? " dim" : "") + '"><div class="body" role="button" tabindex="0" data-mod-edit="jobs" data-id="' + esc(j["Job ID"]) + '"><div class="title">' + esc(j["Job Title"]) + '</div>' +
+    const logs = rows("comms").filter(c => c["Job ID"] === j["Job ID"]).length;
+    return '<div class="list-item wk-job' + (inactive(j["Status"]) ? " dim" : "") + '"><a class="body" href="#/work/job/' + encodeURIComponent(j["Job ID"]) + '"><div class="title">' + esc(j["Job Title"]) + '</div>' +
       '<div class="sub">' + esc([jobDate(j) ? "Applied " + day(jobDate(j)) : "", j["Applied Through"], j["Posting Number"] ? "#" + j["Posting Number"] : "", j["Location"], j["Job Type"], j["Pay"], j["Closing Date"] ? "closes " + short(j["Closing Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
-      (j["Link"] ? '<div class="sub">' + linkify(j["Link"]) + '</div>' : "") + '</div>' + sel + '</div>';
+      (logs ? '<div class="sub">' + esc(plural(logs, "log entry", "log entries")) + '</div>' : "") + '</a>' + sel + '</div>';
+  }
+  // A communication log entry row (tap to edit it).
+  function comRow(x) {
+    const k = x["Contact ID"] ? byId("contacts", x["Contact ID"]) : null;
+    return '<div class="list-item" role="button" tabindex="0" data-mod-edit="comms" data-id="' + esc(x["Log ID"]) + '"><span class="thumb">' + IC.chat + '</span><div class="body">' +
+      '<div class="title">' + esc([x["Type"], x["Direction"], k ? k["Name"] : ""].filter(Boolean).join(" · ")) + '</div><div class="sub">' + esc(M.fmtDayTime(x["When"])) + '</div>' +
+      '<div class="sub wk-sum">' + esc(x["Summary"] || "") + '</div>' + (x["Follow Up Date"] ? '<div class="sub">' + esc("Follow up " + day(x["Follow Up Date"]) + (x["Follow Up Done"] === true ? " (done)" : "")) + '</div>' : "") +
+      (x["Files"] ? '<div class="sub">📎 file attached</div>' : "") + '</div></div>';
+  }
+  const fuList = (fus, edit) => '<div class="card list">' + fus.map(f => '<div class="list-item">' + (edit ? '<button class="sh-check" data-wk="fu-done" data-table="' + f.table + '" data-id="' + esc(f.id) + '" aria-label="Mark done"></button>' : "") +
+    '<div class="body"><div class="title">' + esc(f.text) + '</div><div class="sub ' + (f.date < today() ? "wk-over" : "") + '">' + esc((f.date < today() ? "Overdue since " : "By ") + day(f.date)) + '</div></div></div>').join("") + '</div>';
+
+  // One job: its details, status and its own communication log.
+  function viewJob(id) {
+    const j = byId("jobs", id);
+    const a = j ? byId("applications", j["Application ID"]) : null;
+    if (!j || !a) return { title: "Job", back: true, html: empty("That job isn’t here any more.") };
+    wk.company = a["Company ID"];
+    const edit = can("applications", "edit", a);
+    const log = rows("comms").filter(x => x["Job ID"] === id).sort((x, y) => String(y["When"]).localeCompare(String(x["When"])));
+    const fus = followUps(a).filter(f => f.job === id);
+    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(id) + '" aria-label="Status">' + listVals("Application Status").map(x => '<option' + (x === j["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>' : statusPill(j["Status"]);
+    const html = '<div class="card hero"><h2>' + esc(j["Job Title"]) + '</h2><div class="meta"><a href="#/work/app/' + encodeURIComponent(a["Application ID"]) + '">' + esc(companyName(a["Company ID"])) + '</a>' +
+      esc(" · " + [j["Job ID"], jobDate(j) ? "Applied " + day(jobDate(j)) : "", D().seesAll.applications ? uname(a["Person"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+      '<div class="actions">' + sel + (can("comms", "add") && edit ? '<button class="btn primary" data-wk="add-com" data-id="' + esc(id) + '">' + ICONS.plus + 'Log</button>' : "") +
+      (can("jobs", "edit", j) ? '<button class="btn" data-mod-edit="jobs" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>' +
+      (fus.length ? section("Follow-ups", fuList(fus, edit)) : "") +
+      section("Communication log", '<div class="card list">' + (log.map(comRow).join("") || '<div class="empty">Nothing logged yet.</div>') + '</div>') +
+      (kv([["Applied through", j["Applied Through"]], ["Reference #", j["Reference Number"]], ["Posting #", j["Posting Number"]], ["Link", j["Link"] ? linkify(j["Link"]) : "", true],
+        ["Location", j["Location"]], ["Job type", j["Job Type"]], ["Pay", j["Pay"]], ["Closes", j["Closing Date"] ? day(j["Closing Date"]) : ""], ["Resume", j["Resume Version"]],
+        ["Cover letter", j["Cover Letter"] === true ? "Yes" : ""], ["Notes", j["Notes"]]]) || "") +
+      (j["Files"] ? section("Files", '<div class="card vh-file">' + M.fileHtml(ctx, j["Files"], "vh-receipt") + '</div>') : "");
+    return { title: j["Job Title"], back: true, html: html };
   }
   function viewApp(id) {
     const a = byId("applications", id);
@@ -531,22 +565,17 @@
     const act = all.filter(j => !inactive(j["Status"])), off = all.filter(j => inactive(j["Status"]));
     const dates = appDates(a);
     const when = dates.length ? (dates[0] === dates[dates.length - 1] ? "Applied " + day(dates[0]) : "Applied " + short(dates[0]) + " – " + day(dates[dates.length - 1])) : "No jobs yet";
-    const log = rows("comms").filter(x => x["Application ID"] === id).sort((x, y) => String(y["When"]).localeCompare(String(x["When"])));
-    const contactName = cid => { const k = byId("contacts", cid); return k ? k["Name"] : ""; };
+    // Log entries live on their jobs; older ones not tied to a job (or whose job is gone) stay here.
+    const loose = rows("comms").filter(x => x["Application ID"] === id && (!x["Job ID"] || !byId("jobs", x["Job ID"]))).sort((x, y) => String(y["When"]).localeCompare(String(x["When"])));
     const openOff = wk.showInactive || wk.openOff === id;
     const html = '<div class="card hero"><h2>' + esc(c["Name"] || "Application") + '</h2><div class="meta">' + esc([a["Application ID"], when, D().seesAll.applications ? uname(a["Person"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
       '<div class="actions">' + (can("jobs", "add") && edit ? '<button class="btn primary" data-wk="add-job" data-id="' + esc(id) + '">' + ICONS.plus + 'Add jobs</button>' : "") +
       (edit ? '<button class="btn" data-mod-edit="applications" data-id="' + esc(id) + '">Follow-up, files, notes</button>' : "") + '</div></div>' +
-      (fus.length ? section("Follow-ups", '<div class="card list">' + fus.map(f => '<div class="list-item">' + (edit ? '<button class="sh-check" data-wk="fu-done" data-table="' + f.table + '" data-id="' + esc(f.id) + '" aria-label="Mark done"></button>' : "") +
-        '<div class="body"><div class="title">' + esc(f.text) + '</div><div class="sub ' + (f.date < today() ? "wk-over" : "") + '">' + esc((f.date < today() ? "Overdue since " : "By ") + day(f.date)) + '</div></div></div>').join("") + '</div>') : "") +
+      (fus.length ? section("Follow-ups", fuList(fus, edit)) : "") +
       section("Jobs applied for" + (all.length ? " (" + all.length + ")" : ""), '<div class="card list">' + (act.map(j => jobRow(j, edit)).join("") || '<div class="empty">' + (off.length ? "No active jobs." : "No jobs added yet.") + '</div>') +
         (off.length ? (openOff ? off.map(j => jobRow(j, edit)).join("") : '<button class="list-item wk-offbtn" data-wk="show-off" data-id="' + esc(id) + '"><div class="body"><div class="sub">' + esc("Show " + plural(off.length, "inactive job")) + '</div></div></button>') : "") + '</div>') +
       kv([["Company site", c["Website"] ? linkify(c["Website"]) : "", true]]) +
-      section("Communication log", '<div class="card list">' + (log.map(x => '<div class="list-item" role="button" tabindex="0" data-mod-edit="comms" data-id="' + esc(x["Log ID"]) + '"><span class="thumb">' + IC.chat + '</span><div class="body">' +
-        '<div class="title">' + esc([x["Type"], x["Direction"], contactName(x["Contact ID"])].filter(Boolean).join(" · ")) + '</div><div class="sub">' + esc(M.fmtDayTime(x["When"])) + '</div>' +
-        '<div class="sub wk-sum">' + esc(x["Summary"] || "") + '</div>' + (x["Follow Up Date"] ? '<div class="sub">' + esc("Follow up " + day(x["Follow Up Date"]) + (x["Follow Up Done"] === true ? " (done)" : "")) + '</div>' : "") +
-        (x["Files"] ? '<div class="sub">📎 file attached</div>' : "") + '</div></div>').join("") || '<div class="empty">Nothing logged yet.</div>') + '</div>',
-        can("comms", "add") && edit ? '<button class="link-btn" data-wk="add-com" data-id="' + esc(id) + '">+ Log</button>' : "") +
+      (loose.length ? section("Notes not tied to a job", '<div class="card list">' + loose.map(comRow).join("") + '</div>') : "") +
       (a["Files"] ? section("Files", '<div class="card vh-file">' + M.fileHtml(ctx, a["Files"], "vh-receipt") + '</div>') : "") +
       (a["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(a["Notes"]) + '</div></div>') : "") +
       section("Company", '<div class="card list">' + linkRow("#/work/company/" + encodeURIComponent(a["Company ID"]), IC.building, c["Name"] || "Company", plural(rows("contacts").filter(k => k["Company ID"] === a["Company ID"]).length, "contact")) + '</div>');
@@ -634,6 +663,7 @@
       case "report": return viewReport(args[1], args[2]);
       case "apps": return viewApps(args[1]);
       case "app": return viewApp(args[1]);
+      case "job": return viewJob(args[1]);
       case "companies": return viewCompanies();
       case "company": return viewCompany(args[1]);
       case "lists": return viewLists();
@@ -818,7 +848,12 @@
       case "add-app": appForm(d.company ? { companyId: d.company } : {}); break;
       case "add-job": appForm({ appId: d.id }); break;
       case "show-off": wk.openOff = d.id; C.render(); break;
-      case "add-com": M.recordForm(ctx, "comms", "", { prefill: { "Application ID": d.id, "When": nowLocal(), "Direction": "Sent" }, hide: ["Application ID"], title: "Log communication" }); break;
+      case "add-com": {
+        const j = byId("jobs", d.id);
+        if (!j) break;
+        M.recordForm(ctx, "comms", "", { prefill: { "Application ID": j["Application ID"], "Job ID": j["Job ID"], "When": nowLocal(), "Direction": "Sent" }, hide: ["Application ID", "Job ID"], title: "Log · " + j["Job Title"] });
+        break;
+      }
       case "add-contact": wk.company = d.id; M.recordForm(ctx, "contacts", "", { prefill: { "Company ID": d.id }, hide: ["Company ID"], title: "Add contact" }); break;
       case "fu-done":
         try { await ctx.save("work.followUp", { table: d.table, id: d.id, done: true }, "Follow-up done"); } catch (err) { toast(err.message, true); }

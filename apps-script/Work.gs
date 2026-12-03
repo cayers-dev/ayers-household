@@ -162,6 +162,7 @@ function workDef_() {
             title: r => [r["Type"], r["Direction"]].filter(Boolean).join(" · "),
             fields: [
                { name: "Application ID", label: "Application", type: "ref", ref: "applications", required: true },
+               { name: "Job ID", label: "Job", type: "ref", ref: "jobs" },
                { name: "When", type: "datetime", required: true },
                { name: "Type", type: "list", list: "Communication Type", required: true, default: "Email" },
                { name: "Direction", type: "choice", options: ["Sent", "Received"] },
@@ -261,6 +262,12 @@ function workBeforeSave_(tableKey, values, before, user) {
    if ((tableKey === "applications") && !merged["Person"]) values["Person"] = user.id;
    if (tableKey === "jobs" && !before && !merged["Date Applied"]) values["Date Applied"] = vehToday_();
    if (tableKey === "comms" && !before && !merged["When"]) values["When"] = new Date();
+   // A log entry belongs to a job; its application is the job's.
+   if (tableKey === "comms" && merged["Job ID"]) {
+      const j = vehFind_(workDef_(), "jobs", merged["Job ID"]);
+      if (!j) throw coreError_("INVALID", "That job isn't here.");
+      values["Application ID"] = j["Application ID"];
+   }
    return values;
 }
 function workAfterSave_(tableKey, id, values, before, user) {
@@ -269,7 +276,7 @@ function workAfterSave_(tableKey, id, values, before, user) {
    if (tableKey === "applications") workAppTask_(def, fresh("applications"), user);
    if (tableKey === "jobs") {
       if (before && "Status" in values && values["Status"] !== before["Status"])
-         workStatusNote_(def, before["Application ID"], before["Job Title"] + ": " + (before["Status"] || "(none)") + " → " + values["Status"], user);
+         workStatusNote_(def, before["Application ID"], "Status: " + (before["Status"] || "(none)") + " → " + values["Status"], user, id);
       const j = fresh("jobs");
       workAppStatus_(def, (j || before || values)["Application ID"], user);
       if (before && before["Application ID"] && j && before["Application ID"] !== j["Application ID"]) workAppStatus_(def, before["Application ID"], user);
@@ -299,8 +306,8 @@ function workAfterDelete_(tableKey, row, user) {
    if (tableKey === "comms") workComTask_(def, Object.assign({}, row, { "Deleted": true }), user);
 }
 // A status change writes a line in the communication log.
-function workStatusNote_(def, appId, text, user) {
-   modInsert_(def, "comms", { "Application ID": appId, "When": new Date(), "Type": "Note", "Summary": text }, user);
+function workStatusNote_(def, appId, text, user, jobId) {
+   modInsert_(def, "comms", { "Application ID": appId, "Job ID": jobId || "", "When": new Date(), "Type": "Note", "Summary": text }, user);
    modForget_(def, "comms");
 }
 
@@ -325,8 +332,9 @@ function workComTask_(def, c, user) {
    try {
       if (!c["Follow Up Date"] || c["Deleted"]) { tasksUpsertAuto_(key, null, user); return; }
       const a = vehFind_(def, "applications", c["Application ID"]) || {};
+      const j = c["Job ID"] ? vehFind_(def, "jobs", c["Job ID"]) : null;
       tasksUpsertAuto_(key, {
-         "Title": "Follow up · " + workCompanyName_(def, a["Company ID"]), "Notes": String(c["Summary"] || "").slice(0, 300),
+         "Title": "Follow up · " + workCompanyName_(def, a["Company ID"]) + (j ? " · " + j["Job Title"] : ""), "Notes": String(c["Summary"] || "").slice(0, 300),
          "Assigned To": a["Person"] || "", "Due Date": workIso_(c["Follow Up Date"]), "Category": "Work", "Source": "Work " + c["Log ID"], "Done": c["Follow Up Done"] === true
       }, user);
    } catch (e) { console.warn("Work task not updated: " + e); }
@@ -470,6 +478,31 @@ function workPickStatus_(def, jobs) {
    const pick = jobs.slice().sort((x, y) => (rank[groupOf(y["Status"])] - rank[groupOf(x["Status"])]) ||
       (rank[groupOf(x["Status"])] === 0 ? String(workIso_(y["Date Applied"])).localeCompare(String(workIso_(x["Date Applied"]))) : order.indexOf(y["Status"]) - order.indexOf(x["Status"])))[0];
    return pick ? pick["Status"] : "";
+}
+
+// Log entries from before they belonged to jobs: an entry goes to its application's only job, or to
+// the job its status note names ("Help Desk: Submitted → Rejected"). Others stay with the application.
+function workCommsToJobs_(owner) {
+   const def = workDef_();
+   modForget_(def, "comms"); modForget_(def, "jobs");
+   const jobsBy = {};
+   modRows_(def, "jobs").forEach(j => { (jobsBy[j["Application ID"]] = jobsBy[j["Application ID"]] || []).push(j); });
+   let n = 0;
+   modRows_(def, "comms").forEach(c => {
+      if (c["Job ID"]) return;
+      const js = jobsBy[c["Application ID"]] || [];
+      let job = js.length === 1 ? js[0] : null, summary = null;
+      if (!job) {
+         const hit = js.find(j => String(c["Summary"] || "").indexOf(j["Job Title"] + ": ") === 0);
+         if (hit) { job = hit; summary = "Status: " + String(c["Summary"]).slice(hit["Job Title"].length + 2); }
+      }
+      if (!job) return;
+      const v = { "Job ID": job["Job ID"] };
+      if (summary) v["Summary"] = summary;
+      modChange_(def, "comms", c, v, owner, "Linked to its job");
+      n++;
+   });
+   return n;
 }
 
 // Before jobs had their own dates: copy each application's date and submission details onto its
@@ -806,6 +839,7 @@ function workSetup() {
    out.push("Time sheet categories: " + modSeed_(def, "categories", WORK_SEED.categories.map(c => ({ "Category": c[0], "Account": c[1] })), owner));
    out.push("Profiles: " + modSeed_(def, "profiles", [{ "Person": "USR-1", "Employer": "Cajon Valley Union School District", "Form": "B-2CL", "Form Title": "Classified Employee Time Sheet", "Position Title": "Systems Analysts / Programmer" }], owner));
    out.push("Jobs given their application's date: " + workMoveDatesToJobs_(owner));
+   out.push("Log entries linked to their job: " + workCommsToJobs_(owner));
    if (workTasksOn_()) {
       const td = tasksDef_();
       if (!modListValues_(td, "Category").some(v => v.value === "Work")) { modBulkInsert_(td, "lists", [{ "List": "Category", "Value": "Work", "Sort": "" }], owner); out.push("Tasks category added: Work"); }
