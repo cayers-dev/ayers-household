@@ -10,7 +10,7 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const wk = { data: null, loading: false, error: "", appFilter: "Open", company: "" };
+  const wk = { data: null, loading: false, error: "", appFilter: "All", company: "", showInactive: false, openOff: "" };
   const IC = {
     clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
     receipt: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
@@ -72,7 +72,7 @@
         case "categories": return r["Category"];
         case "companies": return r["Name"];
         case "contacts": return r["Name"] + (r["Title"] ? " · " + r["Title"] : "");
-        case "applications": return companyName(r["Company ID"]) + (r["Date Submitted"] ? " · " + day(r["Date Submitted"]) : "");
+        case "applications": return companyName(r["Company ID"]);
         case "receipts": return [r["Store"], day(r["Date"])].filter(Boolean).join(" · ");
         case "lists": return r["Value"];
         default: return r[ctx.schema(t).fields[0].name] || "";
@@ -442,7 +442,16 @@
   // ==================================================================
   const groups = () => D().statusGroups || {};
   const groupOf = s => Object.keys(groups()).find(g => groups()[g].indexOf(s) !== -1) || "Active";
-  const isOpen = a => ["Closed"].indexOf(groupOf(a["Status"])) === -1 && a["Status"] !== "Accepted";
+  // Inactive = the Closed group (Declined, Rejected, Withdrawn, No Response). Hidden unless "Show inactive" is ticked.
+  const inactive = s => groupOf(s) === "Closed";
+  const jobsOf = id => rows("jobs").filter(j => j["Application ID"] === id);
+  // A job's date; an application with no jobs yet keeps its older date.
+  const jobDate = j => String(j["Date Applied"] || "").slice(0, 10);
+  const appDates = a => { const d = jobsOf(a["Application ID"]).map(jobDate).filter(Boolean).sort(); return d.length ? d : (a["Date Submitted"] ? [String(a["Date Submitted"]).slice(0, 10)] : []); };
+  const latestDate = a => { const d = appDates(a); return d.length ? d[d.length - 1] : String(a["Added At"] || "").slice(0, 10); };
+  // Jobs shown for an application (newest first), and whether the application shows at all.
+  const shownJobs = a => jobsOf(a["Application ID"]).filter(j => wk.showInactive || !inactive(j["Status"])).sort((x, y) => jobDate(y).localeCompare(jobDate(x)) || String(x["Job Title"]).localeCompare(String(y["Job Title"])));
+  const appActive = a => { const js = jobsOf(a["Application ID"]); return js.length ? js.some(j => !inactive(j["Status"])) : !inactive(a["Status"]); };
   // Open follow-ups of an application (its own and its log entries'), earliest first.
   function followUps(a) {
     const out = [];
@@ -453,43 +462,50 @@
   }
   const nextFu = a => followUps(a)[0];
   const statusPill = s => '<span class="pill wk-st wk-st-' + esc(groupOf(s).toLowerCase()) + '">' + esc(s || "") + '</span>';
-  const jobsOf = id => rows("jobs").filter(j => j["Application ID"] === id);
+  const statusTxt = s => '<span class="wk-stt wk-st-' + esc(groupOf(s).toLowerCase()) + '">' + esc(s || "") + '</span>';
 
   function appRow(a) {
-    const fu = nextFu(a), js = jobsOf(a["Application ID"]);
-    const sub = [a["Application ID"], a["Date Submitted"] ? "applied " + short(a["Date Submitted"]) : "", js.length ? js.map(j => j["Job Title"]).slice(0, 2).join(", ") + (js.length > 2 ? " +" + (js.length - 2) : "") : "",
-      D().seesAll.applications && a["Person"] !== me() ? uname(a["Person"]) : ""].filter(Boolean).join(" · ");
+    const fu = nextFu(a), js = shownJobs(a);
+    const head = [a["Application ID"], D().seesAll.applications && a["Person"] !== me() ? uname(a["Person"]) : ""].filter(Boolean).join(" · ");
+    const jobLines = js.slice(0, 4).map(j => '<div class="sub wk-jobline">' + esc(j["Job Title"] + (jobDate(j) ? " · " + short(jobDate(j)) : "")) + ' · ' + statusTxt(j["Status"]) + '</div>').join("") +
+      (js.length > 4 ? '<div class="sub">' + esc("+" + (js.length - 4) + " more") + '</div>' : "") +
+      (!jobsOf(a["Application ID"]).length ? '<div class="sub">' + esc((a["Date Submitted"] ? "Applied " + short(a["Date Submitted"]) + " · " : "") + "no jobs added") + '</div>' : "");
     return '<a class="list-item" href="#/work/app/' + encodeURIComponent(a["Application ID"]) + '"><span class="thumb">' + IC.brief + '</span><div class="body"><div class="title">' + esc(companyName(a["Company ID"]) || "Application") + '</div>' +
-      '<div class="sub">' + esc(sub) + '</div>' + (fu ? '<div class="sub ' + (fu.date < today() ? "wk-over" : "") + '">' + esc((fu.date < today() ? "Follow-up overdue since " : "Follow up ") + day(fu.date)) + '</div>' : "") + '</div>' + statusPill(a["Status"]) + '</a>';
+      (head ? '<div class="sub">' + esc(head) + '</div>' : "") + jobLines +
+      (fu ? '<div class="sub ' + (fu.date < today() ? "wk-over" : "") + '">' + esc((fu.date < today() ? "Follow-up overdue since " : "Follow up ") + day(fu.date)) + '</div>' : "") + '</div></a>';
   }
 
   function viewApps(filterArg) {
     const all = rows("applications");
-    const filter = filterArg || wk.appFilter;
+    const chips = ["All"].concat(Object.keys(groups()).filter(g => g !== "Closed"));
+    let filter = filterArg || wk.appFilter;
+    if (chips.indexOf(filter) === -1) filter = "All";
     wk.appFilter = filter;
-    const chips = ["Open"].concat(Object.keys(groups())).concat(["All"]);
-    const count = f => all.filter(a => f === "All" ? true : f === "Open" ? isOpen(a) : groupOf(a["Status"]) === f).length;
-    const shown = all.filter(a => filter === "All" ? true : filter === "Open" ? isOpen(a) : groupOf(a["Status"]) === filter);
+    // An application shows when it has a shown job in the chosen group (or, with no jobs, by its own status).
+    const inGroup = a => {
+      const js = jobsOf(a["Application ID"]);
+      if (!js.length) return (wk.showInactive || !inactive(a["Status"])) && (filter === "All" || groupOf(a["Status"]) === filter);
+      return shownJobs(a).some(j => filter === "All" || groupOf(j["Status"]) === filter);
+    };
+    const count = f => { const keep = filter; filter = f; const n = all.filter(inGroup).length; filter = keep; return n; };
+    const shown = all.filter(inGroup);
+    const hiddenN = all.filter(a => !appActive(a)).length;
     const t = today();
-    shown.sort((a, b) => {
-      const fa = nextFu(a), fb = nextFu(b), oa = fa && fa.date < t, ob = fb && fb.date < t;
-      if (oa !== ob) return oa ? -1 : 1;
-      if (oa && ob) return String(fa.date).localeCompare(String(fb.date));
-      return String(b["Date Submitted"] || b["Added At"] || "").localeCompare(String(a["Date Submitted"] || a["Added At"] || ""));
-    });
     const overdue = all.filter(a => { const f = nextFu(a); return f && f.date < t; }).length;
-    // Yearly summary: applications by year submitted, by status group.
+    // Yearly summary: jobs applied for by year, by status group.
     const yrs = {};
-    all.forEach(a => { const y = String(a["Date Submitted"] || a["Added At"] || "").slice(0, 4); if (!y) return; const g = groupOf(a["Status"]); yrs[y] = yrs[y] || { n: 0, jobs: 0 }; yrs[y].n++; yrs[y][g] = (yrs[y][g] || 0) + 1; yrs[y].jobs += jobsOf(a["Application ID"]).length; });
-    const summary = Object.keys(yrs).sort().reverse().map(y => '<div class="list-item"><div class="body"><div class="title">' + esc(y + " · " + plural(yrs[y].n, "application") + " · " + plural(yrs[y].jobs, "job")) + '</div>' +
-      '<div class="sub">' + esc(Object.keys(groups()).filter(g => yrs[y][g]).map(g => g + " " + yrs[y][g]).join(" · ")) + '</div></div></div>').join("");
+    rows("jobs").forEach(j => { const y = jobDate(j).slice(0, 4); if (!y || !byId("applications", j["Application ID"])) return; const g = groupOf(j["Status"]); yrs[y] = yrs[y] || { n: 0, cos: {} }; yrs[y].n++; yrs[y][g] = (yrs[y][g] || 0) + 1; yrs[y].cos[j["Application ID"]] = true; });
+    const summary = Object.keys(yrs).sort().reverse().map(y => '<div class="list-item"><div class="body"><div class="title">' + esc(y + " · " + plural(yrs[y].n, "job") + " · " + plural(Object.keys(yrs[y].cos).length, "company", "companies")) + '</div>' +
+      '<div class="sub">' + esc(Object.keys(groups()).filter(g => yrs[y][g]).map(g => (g === "Closed" ? "Inactive" : g) + " " + yrs[y][g]).join(" · ")) + '</div></div></div>').join("");
     const html = (can("applications", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-wk="add-app">' + ICONS.plus + 'Application</button></div>' : "") +
       (overdue ? '<div class="notice">' + esc(plural(overdue, "follow-up") + " overdue") + '</div>' : "") +
       '<div class="segmented">' + chips.map(c => '<button class="' + (c === filter ? "on" : "") + '" data-wk="go" data-to="#/work/apps/' + encodeURIComponent(c) + '">' + esc(c) + ' <span class="wk-n">' + count(c) + '</span></button>').join("") + '</div>' +
-      M.sortList({ key: "work:apps", rows: shown, rowHtml: appRow, def: "followup", noun: "application", empty: all.length ? "None here." : "No applications yet.",
+      '<label class="check wk-inactive"><input type="checkbox" data-wk-inactive' + (wk.showInactive ? " checked" : "") + '> Show inactive (declined, rejected, withdrawn, no response)' + (hiddenN && !wk.showInactive ? ' <span class="wk-n">' + hiddenN + '</span>' : "") + '</label>' +
+      M.sortList({ key: "work:apps", rows: shown, rowHtml: appRow, def: "recent", noun: "application", empty: all.length ? (wk.showInactive ? "None here." : "None here. Tick Show inactive to see closed ones.") : "No applications yet.",
         tie: a => companyName(a["Company ID"]),
-        options: [{ k: "followup", label: "Follow-up (overdue first)", value: a => { const f = nextFu(a); return f ? f.date : ""; } },
-          { k: "submitted", label: "Date submitted", value: a => a["Date Submitted"] || "", dir: "desc" }, { k: "company", label: "Company", value: a => companyName(a["Company ID"]) },
+        options: [{ k: "recent", label: "Latest applied", value: a => latestDate(a), dir: "desc" },
+          { k: "followup", label: "Follow-up (overdue first)", value: a => { const f = nextFu(a); return f ? f.date : "9999"; } },
+          { k: "company", label: "Company", value: a => companyName(a["Company ID"]) },
           { k: "status", label: "Status", group: a => a["Status"], groupOrder: listVals("Application Status") },
           { k: "jobs", label: "Number of jobs", value: a => jobsOf(a["Application ID"]).length, dir: "desc" }].concat(D().seesAll.applications ? [{ k: "person", label: "Person", group: a => uname(a["Person"]) }] : []) }) +
       (summary ? section("By year", '<div class="card list">' + summary + '</div>') : "") +
@@ -498,6 +514,12 @@
     return { title: "Job applications", back: true, html: html };
   }
 
+  function jobRow(j, edit) {
+    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(j["Job ID"]) + '" aria-label="Status of ' + esc(j["Job Title"]) + '">' + listVals("Application Status").map(s => '<option' + (s === j["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + '</select>' : statusPill(j["Status"]);
+    return '<div class="list-item wk-job' + (inactive(j["Status"]) ? " dim" : "") + '"><div class="body" role="button" tabindex="0" data-mod-edit="jobs" data-id="' + esc(j["Job ID"]) + '"><div class="title">' + esc(j["Job Title"]) + '</div>' +
+      '<div class="sub">' + esc([jobDate(j) ? "Applied " + day(jobDate(j)) : "", j["Applied Through"], j["Posting Number"] ? "#" + j["Posting Number"] : "", j["Location"], j["Job Type"], j["Pay"], j["Closing Date"] ? "closes " + short(j["Closing Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+      (j["Link"] ? '<div class="sub">' + linkify(j["Link"]) + '</div>' : "") + '</div>' + sel + '</div>';
+  }
   function viewApp(id) {
     const a = byId("applications", id);
     if (!a) return { title: "Application", back: true, html: empty("That application isn’t here any more.") };
@@ -505,20 +527,21 @@
     const c = company(a["Company ID"]) || {};
     const edit = can("applications", "edit", a);
     const fus = followUps(a);
-    const js = jobsOf(id).sort((x, y) => String(x["Job Title"]).localeCompare(String(y["Job Title"])));
+    const all = jobsOf(id).sort((x, y) => jobDate(y).localeCompare(jobDate(x)) || String(x["Job Title"]).localeCompare(String(y["Job Title"])));
+    const act = all.filter(j => !inactive(j["Status"])), off = all.filter(j => inactive(j["Status"]));
+    const dates = appDates(a);
+    const when = dates.length ? (dates[0] === dates[dates.length - 1] ? "Applied " + day(dates[0]) : "Applied " + short(dates[0]) + " – " + day(dates[dates.length - 1])) : "No jobs yet";
     const log = rows("comms").filter(x => x["Application ID"] === id).sort((x, y) => String(y["When"]).localeCompare(String(x["When"])));
     const contactName = cid => { const k = byId("contacts", cid); return k ? k["Name"] : ""; };
-    const statusSel = edit ? '<select class="wk-status" data-wk-status="applications" data-id="' + esc(id) + '" aria-label="Status">' + listVals("Application Status").map(s => '<option' + (s === a["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + '</select>' : statusPill(a["Status"]);
-    const html = '<div class="card hero"><h2>' + esc(c["Name"] || "Application") + '</h2><div class="meta">' + esc([a["Application ID"], a["Date Submitted"] ? "Applied " + day(a["Date Submitted"]) : "Not submitted yet", D().seesAll.applications ? uname(a["Person"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
-      '<div class="actions">' + statusSel + (edit ? '<button class="btn" data-mod-edit="applications" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>' +
+    const openOff = wk.showInactive || wk.openOff === id;
+    const html = '<div class="card hero"><h2>' + esc(c["Name"] || "Application") + '</h2><div class="meta">' + esc([a["Application ID"], when, D().seesAll.applications ? uname(a["Person"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+      '<div class="actions">' + (can("jobs", "add") && edit ? '<button class="btn primary" data-wk="add-job" data-id="' + esc(id) + '">' + ICONS.plus + 'Add jobs</button>' : "") +
+      (edit ? '<button class="btn" data-mod-edit="applications" data-id="' + esc(id) + '">Follow-up, files, notes</button>' : "") + '</div></div>' +
       (fus.length ? section("Follow-ups", '<div class="card list">' + fus.map(f => '<div class="list-item">' + (edit ? '<button class="sh-check" data-wk="fu-done" data-table="' + f.table + '" data-id="' + esc(f.id) + '" aria-label="Mark done"></button>' : "") +
         '<div class="body"><div class="title">' + esc(f.text) + '</div><div class="sub ' + (f.date < today() ? "wk-over" : "") + '">' + esc((f.date < today() ? "Overdue since " : "By ") + day(f.date)) + '</div></div></div>').join("") + '</div>') : "") +
-      kv([["Applied through", a["Applied Through"]], ["Reference #", a["Reference Number"]], ["Resume", a["Resume Version"]], ["Cover letter", a["Cover Letter"] === true ? "Yes" : ""],
-        ["Company site", c["Website"] ? linkify(c["Website"]) : "", true]]) +
-      section("Jobs", '<div class="card list">' + (js.map(j => '<div class="list-item" role="button" tabindex="0" data-mod-edit="jobs" data-id="' + esc(j["Job ID"]) + '"><div class="body"><div class="title">' + esc(j["Job Title"]) + '</div>' +
-        '<div class="sub">' + esc([j["Posting Number"] ? "#" + j["Posting Number"] : "", j["Location"], j["Job Type"], j["Pay"], j["Closing Date"] ? "closes " + short(j["Closing Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
-        (j["Link"] ? '<div class="sub">' + linkify(j["Link"]) + '</div>' : "") + '</div>' + statusPill(j["Status"]) + '</div>').join("") || '<div class="empty">No jobs added yet.</div>') + '</div>',
-        can("jobs", "add") && edit ? '<button class="link-btn" data-wk="add-job" data-id="' + esc(id) + '">+ Add</button>' : "") +
+      section("Jobs applied for" + (all.length ? " (" + all.length + ")" : ""), '<div class="card list">' + (act.map(j => jobRow(j, edit)).join("") || '<div class="empty">' + (off.length ? "No active jobs." : "No jobs added yet.") + '</div>') +
+        (off.length ? (openOff ? off.map(j => jobRow(j, edit)).join("") : '<button class="list-item wk-offbtn" data-wk="show-off" data-id="' + esc(id) + '"><div class="body"><div class="sub">' + esc("Show " + plural(off.length, "inactive job")) + '</div></div></button>') : "") + '</div>') +
+      kv([["Company site", c["Website"] ? linkify(c["Website"]) : "", true]]) +
       section("Communication log", '<div class="card list">' + (log.map(x => '<div class="list-item" role="button" tabindex="0" data-mod-edit="comms" data-id="' + esc(x["Log ID"]) + '"><span class="thumb">' + IC.chat + '</span><div class="body">' +
         '<div class="title">' + esc([x["Type"], x["Direction"], contactName(x["Contact ID"])].filter(Boolean).join(" · ")) + '</div><div class="sub">' + esc(M.fmtDayTime(x["When"])) + '</div>' +
         '<div class="sub wk-sum">' + esc(x["Summary"] || "") + '</div>' + (x["Follow Up Date"] ? '<div class="sub">' + esc("Follow up " + day(x["Follow Up Date"]) + (x["Follow Up Done"] === true ? " (done)" : "")) + '</div>' : "") +
@@ -526,7 +549,7 @@
         can("comms", "add") && edit ? '<button class="link-btn" data-wk="add-com" data-id="' + esc(id) + '">+ Log</button>' : "") +
       (a["Files"] ? section("Files", '<div class="card vh-file">' + M.fileHtml(ctx, a["Files"], "vh-receipt") + '</div>') : "") +
       (a["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(a["Notes"]) + '</div></div>') : "") +
-      section("Company", '<div class="card list">' + linkRow("#/work/company/" + encodeURIComponent(a["Company ID"]), IC.building, c["Name"] || "Company", plural(rows("contacts").filter(k => k["Company ID"] === a["Company ID"]).length, "contact") + " · " + plural(rows("applications").filter(x => x["Company ID"] === a["Company ID"]).length, "application")) + '</div>');
+      section("Company", '<div class="card list">' + linkRow("#/work/company/" + encodeURIComponent(a["Company ID"]), IC.building, c["Name"] || "Company", plural(rows("contacts").filter(k => k["Company ID"] === a["Company ID"]).length, "contact")) + '</div>');
     return { title: "Application", back: true, html: html };
   }
 
@@ -545,7 +568,7 @@
     if (!c) return { title: "Company", back: true, html: empty("That company isn’t here any more.") };
     wk.company = id;
     const contacts = rows("contacts").filter(k => k["Company ID"] === id).sort((a, b) => String(a["Name"]).localeCompare(String(b["Name"])));
-    const apps = rows("applications").filter(a => a["Company ID"] === id).sort((a, b) => String(b["Date Submitted"]).localeCompare(String(a["Date Submitted"])));
+    const apps = rows("applications").filter(a => a["Company ID"] === id).sort((a, b) => latestDate(b).localeCompare(latestDate(a)));
     const html = '<div class="card hero"><h2>' + esc(c["Name"]) + '</h2><div class="meta">' + esc([c["Company ID"], c["Industry"], c["Address"]].filter(Boolean).join(" · ")) + '</div>' +
       (can("companies", "edit", c) ? '<div class="actions"><button class="btn" data-mod-edit="companies" data-id="' + esc(id) + '">Edit</button></div>' : "") + '</div>' +
       kv([["Website", c["Website"] ? linkify(c["Website"]) : "", true], ["Notes", c["Notes"]]]) +
@@ -568,7 +591,7 @@
       tiles.push(tileBtn('href="#/work/receipts"', IC.receipt, "Receipts", plural(list.length, "receipt") + " in " + y));
     }
     if (see("applications")) {
-      const open = rows("applications").filter(isOpen), over = rows("applications").filter(a => { const f = nextFu(a); return f && f.date < today(); }).length;
+      const open = rows("applications").filter(appActive), over = rows("applications").filter(a => { const f = nextFu(a); return f && f.date < today(); }).length;
       tiles.push(tileBtn('href="#/work/apps"', IC.brief, "Applications", plural(open.length, "open application") + (over ? " · " + over + " overdue" : "")));
     }
     const quick = [];
@@ -625,9 +648,127 @@
   // Events
   // ------------------------------------------------------------------
   const nowLocal = () => { const d = new Date(); return M.isoDay(d) + "T" + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
-  function appForm(prefill) {
-    M.recordForm(ctx, "applications", "", { prefill: Object.assign({ "Person": me(), "Date Submitted": M.isoDay(new Date()), "Status": "Submitted" }, prefill || {}), title: "Add application",
-      onCreated: id => { location.hash = "#/work/app/" + encodeURIComponent(id); } });
+  // ------------------------------------------------------------------
+  // Add application: the company and every job applied for on one screen. opts: { appId?, companyId? }
+  //   appId      add jobs to this application (company already set)
+  //   companyId  start with this company picked (from a company's page)
+  // A person has one application per company, so jobs for a company they've applied to before join it.
+  // ------------------------------------------------------------------
+  function jobCardHtml(n, v) {
+    v = v || {};
+    const opt = (list, cur) => '<option value=""></option>' + list.map(x => '<option' + (x === cur ? " selected" : "") + '>' + esc(x) + '</option>').join("");
+    const types = ["Full-time", "Part-time", "Contract", "Temporary"];
+    return '<div class="wk-jobcard" data-jobcard><div class="wk-jobhead"><b>Job ' + n + '</b><button type="button" class="icon-btn wk-jobx" data-job-remove aria-label="Remove this job">' + ICONS.close + '</button></div>' +
+      '<div class="field"><input type="text" data-j="Job Title" list="wk_titles" maxlength="120" placeholder="Job title" aria-label="Job title" value="' + esc(v["Job Title"] || "") + '"></div>' +
+      '<div class="wk-two"><div class="field"><label>Date applied</label><input type="date" data-j="Date Applied" max="' + esc(today()) + '" value="' + esc(v["Date Applied"] || today()) + '"></div>' +
+      '<div class="field"><label>Status</label><select data-j="Status">' + listVals("Application Status").map(x => '<option' + (x === (v["Status"] || "Submitted") ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select></div></div>' +
+      '<details class="wk-jobmore"><summary>Applied through, posting #, link, pay…</summary>' +
+      '<div class="wk-two"><div class="field"><label>Applied through</label><select data-j="Applied Through">' + opt(listVals("Applied Through"), v["Applied Through"] || "") + '</select></div>' +
+      '<div class="field"><label>Reference #</label><input type="text" data-j="Reference Number" maxlength="60"></div></div>' +
+      '<div class="wk-two"><div class="field"><label>Posting / job #</label><input type="text" data-j="Posting Number" maxlength="60"></div>' +
+      '<div class="field"><label>Job type</label><select data-j="Job Type">' + opt(types, "") + '</select></div></div>' +
+      '<div class="field"><label>Link to posting</label><input type="url" data-j="Link" placeholder="https://"></div>' +
+      '<div class="wk-two"><div class="field"><label>Location</label><input type="text" data-j="Location" maxlength="80"></div>' +
+      '<div class="field"><label>Pay</label><input type="text" data-j="Pay" maxlength="60" placeholder="$18/hr"></div></div>' +
+      '<div class="wk-two"><div class="field"><label>Closing date</label><input type="date" data-j="Closing Date"></div>' +
+      '<div class="field"><label>Resume version</label><input type="text" data-j="Resume Version" maxlength="60"></div></div>' +
+      '<div class="field"><label class="check"><input type="checkbox" data-j="Cover Letter"> Sent a cover letter</label></div>' +
+      '<div class="field"><label>Notes</label><input type="text" data-j="Notes" maxlength="200"></div></details></div>';
+  }
+  function appForm(opts) {
+    opts = opts || {};
+    const app = opts.appId ? byId("applications", opts.appId) : null;
+    const seesAll = !!D().seesAll.applications;
+    const people = (D().users || []);
+    let person = app ? app["Person"] : me();
+    let companyId = app ? app["Company ID"] : opts.companyId || "";
+    const existingFor = (pid, cid, name) => rows("applications").find(a => a["Person"] === pid && (cid ? a["Company ID"] === cid : name && companyName(a["Company ID"]).trim().toLowerCase() === name.trim().toLowerCase()));
+    const head = app ? '<div class="drk-locked"><b>' + esc(companyName(app["Company ID"])) + '</b><span>' + esc(plural(jobsOf(app["Application ID"]).length, "job") + " so far") + '</span></div>' :
+      (seesAll && people.length > 1 ? '<div class="field"><label for="wk_person">Who applied</label><select id="wk_person">' + people.map(u => '<option value="' + esc(u.id) + '"' + (u.id === person ? " selected" : "") + '>' + esc(u.name) + '</option>').join("") + '</select></div>' : "") +
+      '<div class="field drk-namefield"><label for="wk_company">Company <span class="req">*</span></label><input type="text" id="wk_company" autocomplete="off" maxlength="120" placeholder="San Diego Zoo, SeaWorld…" value="' + esc(companyId ? companyName(companyId) : "") + '">' +
+      '<div class="drk-sugg" hidden></div><div class="wk-already" hidden></div></div>';
+    const body = head + '<datalist id="wk_titles">' + listVals("Job Title").map(t => '<option value="' + esc(t) + '">').join("") + '</datalist>' +
+      '<div class="field"><label>Jobs applied for</label><div data-jobs>' + jobCardHtml(1) + '</div>' +
+      '<button type="button" class="link-btn wk-addjob" data-job-add>＋ Add another job</button></div>' +
+      (app ? "" : '<details class="drk-more"><summary>Follow-up date, notes…</summary>' +
+        '<div class="field"><label for="wk_fu">Follow up by</label><input type="date" id="wk_fu"></div>' +
+        '<div class="field"><label for="wk_notes">Notes</label><textarea id="wk_notes" rows="3"></textarea></div></details>');
+    C.openSheet({
+      title: app ? "Add jobs · " + companyName(app["Company ID"]) : "Add application", body: body, submitLabel: "Save",
+      onReady: form => {
+        const box = $("[data-jobs]", form);
+        const renumber = () => { const cards = $$("[data-jobcard]", box); cards.forEach((c, i) => { c.querySelector(".wk-jobhead b").textContent = "Job " + (i + 1); c.querySelector("[data-job-remove]").hidden = cards.length < 2; }); };
+        renumber();
+        form.addEventListener("click", e => {
+          if (e.target.closest("[data-job-add]")) {
+            const cards = $$("[data-jobcard]", box), last = cards[cards.length - 1];
+            const carry = last ? { "Date Applied": last.querySelector('[data-j="Date Applied"]').value, "Applied Through": last.querySelector('[data-j="Applied Through"]').value } : {};
+            box.insertAdjacentHTML("beforeend", jobCardHtml(cards.length + 1, carry));
+            renumber();
+            const nc = $$("[data-jobcard]", box).pop();
+            if (C.enhanceSelects) C.enhanceSelects(nc);
+            nc.querySelector('[data-j="Job Title"]').focus();
+          }
+          const rm = e.target.closest("[data-job-remove]");
+          if (rm) { rm.closest("[data-jobcard]").remove(); renumber(); }
+        });
+        // Company: type to find yours (or a shared one); a new name makes the company.
+        const ci = $("#wk_company", form);
+        if (!ci) { const t0 = box.querySelector('[data-j="Job Title"]'); if (t0) setTimeout(() => t0.focus(), 50); return; }
+        const sugg = $(".drk-sugg", form), already = $(".wk-already", form), ps = $("#wk_person", form);
+        const showAlready = () => {
+          const ex = existingFor(person, companyId, companyId ? "" : ci.value);
+          already.hidden = !ex;
+          if (ex) already.textContent = "Already applied here (" + plural(jobsOf(ex["Application ID"]).length, "job") + "). These jobs are added to it.";
+        };
+        ci.addEventListener("input", () => {
+          companyId = "";
+          const q = ci.value.trim().toLowerCase();
+          showAlready();
+          if (!q) { sugg.hidden = true; return; }
+          const hits = rows("companies").filter(c => String(c["Name"]).toLowerCase().indexOf(q) !== -1)
+            .sort((x, y) => (String(x["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) - (String(y["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) || String(x["Name"]).localeCompare(String(y["Name"]))).slice(0, 6);
+          const exact = hits.some(c => String(c["Name"]).toLowerCase() === q);
+          sugg.innerHTML = hits.map(c => '<button type="button" data-co="' + esc(c["Company ID"]) + '"><b>' + esc(c["Name"]) + '</b> <span>' + esc([c["Industry"], existingFor(person, c["Company ID"]) ? "applied before" : ""].filter(Boolean).join(" · ")) + '</span></button>').join("") +
+            (exact ? "" : '<button type="button" class="new" data-co-new>＋ New company “' + esc(ci.value.trim()) + '”</button>');
+          sugg.hidden = false;
+        });
+        sugg.addEventListener("click", e => {
+          const b = e.target.closest("[data-co]");
+          if (b) { companyId = b.dataset.co; ci.value = companyName(companyId); }
+          sugg.hidden = true; showAlready();
+          const t0 = box.querySelector('[data-j="Job Title"]'); if (t0 && !t0.value) t0.focus();
+        });
+        if (ps) ps.addEventListener("change", () => { person = ps.value; showAlready(); });
+        showAlready();
+        if (!companyId) setTimeout(() => ci.focus(), 50);
+      },
+      onSubmit: async (vals, form) => {
+        const jobs = $$("[data-jobcard]", form).map(c => {
+          const o = {};
+          c.querySelectorAll("[data-j]").forEach(i => { const k = i.dataset.j; if (i.type === "checkbox") { if (i.checked) o[k] = true; } else if (String(i.value).trim() !== "") o[k] = String(i.value).trim(); });
+          return o;
+        });
+        const named = jobs.filter(j => j["Job Title"]);
+        if (jobs.some(j => !j["Job Title"] && Object.keys(j).some(k => ["Date Applied", "Status"].indexOf(k) === -1))) throw new Error("Every job needs a title (or remove the empty one).");
+        if (!named.length) throw new Error("Add the job you applied for.");
+        const payload = { jobs: named };
+        if (app) payload.appId = app["Application ID"];
+        else {
+          const ci = $("#wk_company", form);
+          if (!companyId && !ci.value.trim()) throw new Error("Type the company's name.");
+          if (companyId) payload.companyId = companyId; else payload.companyName = ci.value.trim();
+          payload.person = person;
+          const fu = $("#wk_fu", form).value, notes = $("#wk_notes", form).value.trim();
+          payload.values = {};
+          if (fu) payload.values["Follow Up Date"] = fu;
+          if (notes) payload.values["Notes"] = notes;
+        }
+        const res = await ctx.save("work.saveApp", payload, r => (r && r.existed ? "Added to your application · " : "Application saved · ") + plural(named.length, "job"));
+        if (res && res.appId) location.hash = "#/work/app/" + encodeURIComponent(res.appId);
+        return true;
+      }
+    });
   }
   document.addEventListener("click", async e => {
     if (e.target.closest("[data-act='refresh']") && C.parseRoute().name === "work") { wk.data = null; M.clearDeleted("work"); }
@@ -642,8 +783,9 @@
       case "add-profile": M.recordForm(ctx, "profiles", "", { prefill: { "Person": d.id }, hide: ["Person"], title: "Time sheet details" }); break;
       case "add-receipt": receiptForm(""); break;
       case "edit-receipt": receiptForm(d.id); break;
-      case "add-app": appForm(d.company ? { "Company ID": d.company } : {}); break;
-      case "add-job": M.recordForm(ctx, "jobs", "", { prefill: { "Application ID": d.id, "Status": (byId("applications", d.id) || {})["Status"] || "Submitted" }, hide: ["Application ID"], title: "Add job" }); break;
+      case "add-app": appForm(d.company ? { companyId: d.company } : {}); break;
+      case "add-job": appForm({ appId: d.id }); break;
+      case "show-off": wk.openOff = d.id; C.render(); break;
       case "add-com": M.recordForm(ctx, "comms", "", { prefill: { "Application ID": d.id, "When": nowLocal(), "Direction": "Sent" }, hide: ["Application ID"], title: "Log communication" }); break;
       case "add-contact": wk.company = d.id; M.recordForm(ctx, "contacts", "", { prefill: { "Company ID": d.id }, hide: ["Company ID"], title: "Add contact" }); break;
       case "fu-done":
@@ -652,6 +794,7 @@
     }
   });
   document.addEventListener("change", async e => {
+    if (e.target.matches && e.target.matches("[data-wk-inactive]") && C.parseRoute().name === "work") { wk.showInactive = e.target.checked; C.render(); return; }
     const s = e.target.closest && e.target.closest("[data-wk-status]");
     if (!s || C.parseRoute().name !== "work") return;
     try { await ctx.save("modUpdate", { table: s.dataset.wkStatus, id: s.dataset.id, values: { "Status": s.value } }, "Status: " + s.value); }

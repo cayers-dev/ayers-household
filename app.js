@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "54";
+  const APP_VERSION = "55";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1093,13 +1093,91 @@
 
   // Module screens (modules.js, hockey.js...) register here and use these core helpers.
   const MODULE_VIEWS = {};
+  // ------------------------------------------------------------------
+  // Searchable dropdowns: a long dropdown in a form (9+ choices) becomes a box you can type in to
+  // filter the choices, instead of scrolling a long list. The real <select> stays (out of sight)
+  // and keeps the value, so forms read it as before; changing it in code updates the box.
+  // ------------------------------------------------------------------
+  const SS_MIN = 9;
+  function enhanceSelects(root) {
+    (root || document).querySelectorAll("select:not([multiple]):not([data-ss]):not([data-no-search])").forEach(sel => {
+      if (!sel.closest(".sheet") && !sel.classList.contains("ss-on")) return;
+      if ([...sel.options].filter(o => o.value !== "").length < SS_MIN) return;
+      searchSelect(sel);
+    });
+  }
+  function searchSelect(sel) {
+    sel.dataset.ss = "1";
+    const wrap = document.createElement("div");
+    wrap.className = "ss";
+    wrap.innerHTML = '<div class="ss-box"><input type="text" class="ss-input" autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list">' +
+      '<span class="ss-caret" aria-hidden="true"></span></div><div class="ss-list" role="listbox" hidden></div>';
+    sel.parentNode.insertBefore(wrap, sel.nextSibling);
+    sel.classList.add("ss-native");
+    sel.tabIndex = -1;
+    const input = wrap.querySelector(".ss-input"), list = wrap.querySelector(".ss-list");
+    const label = sel.id && document.querySelector('label[for="' + sel.id + '"]');
+    if (label) { input.id = sel.id + "__ss"; label.htmlFor = input.id; }
+    input.setAttribute("aria-label", sel.getAttribute("aria-label") || (label ? label.textContent.replace(/\*/g, "").trim() : "Choose"));
+    let active = -1, items = [];
+    const textOf = o => o ? o.textContent.trim() : "";
+    const current = () => sel.options[sel.selectedIndex];
+    const show = () => { const o = current(); input.value = o && o.value !== "" ? textOf(o) : ""; input.placeholder = o && o.value === "" && textOf(o) ? textOf(o) : "Type to search…"; };
+    const sync = () => { wrap.hidden = sel.hidden; input.disabled = sel.disabled; show(); };
+    function build(q) {
+      q = String(q || "").trim().toLowerCase();
+      items = []; let html = "", lastGroup = null;
+      [...sel.options].forEach(o => {
+        const special = /^__/.test(o.value);
+        if (o.value === "" && !textOf(o)) return;
+        if (q && !special && textOf(o).toLowerCase().indexOf(q) === -1) return;
+        const g = o.parentNode && o.parentNode.tagName === "OPTGROUP" ? o.parentNode.label : null;
+        if (g !== lastGroup) { if (g) html += '<div class="ss-group">' + esc(g) + '</div>'; lastGroup = g; }
+        items.push(o);
+        html += '<div class="ss-opt' + (o.selected && o.value !== "" ? " on" : "") + (special ? " special" : "") + '" role="option" data-i="' + (items.length - 1) + '">' + esc(o.value === "" ? "(none)" : textOf(o)) + '</div>';
+      });
+      list.innerHTML = html || '<div class="ss-none">No matches</div>';
+      active = -1;
+    }
+    const open = q => { build(q); list.hidden = false; input.setAttribute("aria-expanded", "true"); };
+    const closeList = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); show(); };
+    const pick = o => {
+      if (!o) return;
+      if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event("input", { bubbles: true })); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+      list.hidden = true; input.setAttribute("aria-expanded", "false"); show();
+    };
+    const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) { els[active].classList.add("hl"); els[active].scrollIntoView({ block: "nearest" }); } };
+    input.addEventListener("focus", () => { input.select(); open(""); });
+    input.addEventListener("click", () => { if (list.hidden) open(""); });
+    input.addEventListener("input", () => open(input.value));
+    input.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(""); mark(active + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); mark(active - 1); }
+      else if (e.key === "Enter") { if (!list.hidden) { e.preventDefault(); const real = items.filter(o => !/^__/.test(o.value) && o.value !== ""); pick(items[active] || (input.value.trim() ? real[0] : null) || null); if (list.hidden === false) closeList(); } }
+      else if (e.key === "Escape") { if (!list.hidden) { e.preventDefault(); e.stopPropagation(); closeList(); } }
+      else if (e.key === "Tab") closeList();
+    });
+    list.addEventListener("mousedown", e => e.preventDefault());
+    list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (el) pick(items[+el.dataset.i]); });
+    input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) closeList(); }, 120));
+    sel.addEventListener("change", show);
+    // Code that sets the value directly (no change event) still updates the box.
+    ["value", "selectedIndex"].forEach(k => {
+      const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, k);
+      Object.defineProperty(sel, k, { configurable: true, get() { return d.get.call(sel); }, set(v) { d.set.call(sel, v); show(); } });
+    });
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled"] });
+    sync();
+  }
+  new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) enhanceSelects(document); }).observe(document.body, { childList: true, subtree: true });
+
   window.HH_CORE = {
     state: state, api: api, write: write, refreshInBackground: refreshInBackground, handleError: handleError, authStop: authStop,
     render: render, toast: toast, busy: busy, openSheet: openSheet, collect: collect, esc: esc, $: $, $$: $$,
     plural: plural, ICONS: ICONS, svg: svg, tile: tile, section: section, moduleIcon: moduleIcon, isAdmin: isAdmin, ROLE_TEXT: ROLE_TEXT,
     parseRoute: parseRoute,
     registerModule: (key, viewFn, resetFn) => { MODULE_VIEWS[key] = viewFn; if (resetFn) MODULE_RESETS[key] = resetFn; },
-    checkPerms: checkPerms
+    checkPerms: checkPerms, enhanceSelects: enhanceSelects
   };
 
   // Reload when a newer version is published.

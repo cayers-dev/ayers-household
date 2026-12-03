@@ -1318,3 +1318,39 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 /* Module home button in the top bar (module's own icon, tinted) */
 .mod-home-btn { color: var(--primary); background: var(--primary-soft); text-decoration: none; flex: none; }
 .mod-home-btn svg { width: 20px; height: 20px; }
+
+/* Searchable dropdowns (long dropdowns in forms) */
+.ss-native { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0 !important; pointer-events: none !important; overflow: hidden; margin: 0 !important; padding: 0 !important; border: 0 !important; }
+.ss { position: relative; }
+.ss-box { position: relative; }
+.ss-input { width: 100%; box-sizing: border-box; padding: 10px 34px 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.ss-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.ss-caret { position: absolute; right: 12px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none; }
+.ss-list { margin-top: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+.ss-opt { padding: 10px 12px; font-size: 15px; cursor: pointer; border-top: 1px solid var(--border); }
+.ss-opt:first-child, .ss-group + .ss-opt { border-top: 0; }
+.ss-opt.on { font-weight: 700; color: var(--primary); }
+.ss-opt.hl, .ss-opt:hover { background: var(--primary-soft); }
+.ss-opt.special { color: var(--primary); font-weight: 600; }
+.ss-group { padding: 6px 12px 4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--surface-2); }
+.ss-none { padding: 10px 12px; color: var(--muted); font-size: 14px; }
+
+/* Work: Add application form and lists */
+.wk-jobcard { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 2px; margin-bottom: 10px; background: var(--surface-2); }
+.wk-jobhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 14px; color: var(--muted); }
+.wk-jobx { width: 32px; height: 32px; }
+.wk-jobx svg { width: 18px; height: 18px; }
+.wk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.wk-two .field { min-width: 0; }
+.wk-jobmore summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; padding: 2px 0 10px; }
+.wk-addjob { margin: 0 0 4px; }
+.wk-already { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); font-size: 14px; }
+.wk-inactive { display: flex; align-items: center; gap: 8px; margin: 2px 2px 12px; font-size: 14px; color: var(--muted); }
+.wk-jobline { display: block; }
+.wk-stt { font-weight: 650; }
+.wk-stt.wk-st-active { color: var(--primary); background: none; }
+.wk-stt.wk-st-interviewing { color: #8a6400; background: none; }
+.wk-stt.wk-st-offers { color: var(--good); background: none; }
+.wk-stt.wk-st-closed { color: var(--muted); background: none; opacity: 1; }
+.wk-job .wk-status { max-width: 46%; flex: none; }
+.wk-offbtn { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; }
