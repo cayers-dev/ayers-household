@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "56";
+  const APP_VERSION = "57";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1173,7 +1173,50 @@
     new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled"] });
     sync();
   }
-  new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) enhanceSelects(document); }).observe(document.body, { childList: true, subtree: true });
+  // Type-ahead boxes (a job title, anything with suggestions): the matching suggestions show right
+  // under the box as you type (a phone's built-in suggestion list only opened from a small arrow).
+  // Typing your own value still works.
+  function enhanceSuggest(root) {
+    (root || document).querySelectorAll("input[list]:not([data-sg])").forEach(input => {
+      if (!input.closest(".sheet") && !input.classList.contains("sg-on")) return;
+      const dlId = input.getAttribute("list");
+      input.dataset.sg = "1";
+      input.removeAttribute("list");
+      input.setAttribute("autocomplete", "off");
+      const list = document.createElement("div");
+      list.className = "ss-list sg-list";
+      list.setAttribute("role", "listbox");
+      list.hidden = true;
+      input.parentNode.insertBefore(list, input.nextSibling);
+      let items = [], active = -1;
+      const values = () => { const dl = document.getElementById(dlId); return dl ? [...dl.options].map(o => o.value).filter(Boolean) : []; };
+      const hide = () => { list.hidden = true; active = -1; };
+      function update() {
+        const q = input.value.trim().toLowerCase();
+        if (!q) { hide(); return; }
+        items = values().filter(v => v.toLowerCase().indexOf(q) !== -1)
+          .sort((a, b) => (a.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.toLowerCase().indexOf(q) === 0 ? 0 : 1) || a.localeCompare(b)).slice(0, 8);
+        if (!items.length || (items.length === 1 && items[0].toLowerCase() === q)) { hide(); return; }
+        list.innerHTML = items.map((v, i) => '<div class="ss-opt" role="option" data-i="' + i + '">' + esc(v) + '</div>').join("");
+        list.hidden = false; active = -1;
+      }
+      const pick = v => { input.value = v; input.dispatchEvent(new Event("change", { bubbles: true })); hide(); };
+      const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) els[active].classList.add("hl"); };
+      input.addEventListener("input", update);
+      input.addEventListener("keydown", e => {
+        if (list.hidden) return;
+        if (e.key === "ArrowDown") { e.preventDefault(); mark(active + 1); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); mark(active - 1); }
+        else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(items[active]); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); }
+        else if (e.key === "Tab") hide();
+      });
+      list.addEventListener("mousedown", e => e.preventDefault());
+      list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (el) pick(items[+el.dataset.i]); });
+      document.addEventListener("pointerdown", e => { if (!list.hidden && e.target !== input && !list.contains(e.target)) hide(); }, true);
+    });
+  }
+  new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) { enhanceSelects(document); enhanceSuggest(document); } }).observe(document.body, { childList: true, subtree: true });
 
   window.HH_CORE = {
     state: state, api: api, write: write, refreshInBackground: refreshInBackground, handleError: handleError, authStop: authStop,

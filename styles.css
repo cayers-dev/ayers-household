@@ -1354,3 +1354,4 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .wk-stt.wk-st-closed { color: var(--muted); background: none; opacity: 1; }
 .wk-job .wk-status { max-width: 46%; flex: none; }
 .wk-offbtn { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; }
+.sg-list { margin: 4px 0 8px; }
