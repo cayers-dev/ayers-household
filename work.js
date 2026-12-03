@@ -654,16 +654,26 @@
   //   companyId  start with this company picked (from a company's page)
   // A person has one application per company, so jobs for a company they've applied to before join it.
   // ------------------------------------------------------------------
+  // Puts rows a save sent back into the screen data (replacing a row with the same ID).
+  function mergeRows(changed) {
+    Object.keys(changed).forEach(t => {
+      const sc = ctx.schema(t), list = D()[t];
+      if (!sc || !Array.isArray(list)) return;
+      (changed[t] || []).forEach(r => { const i = list.findIndex(x => x[sc.id] === r[sc.id]); if (i === -1) list.push(r); else list[i] = r; });
+    });
+  }
   function jobCardHtml(n, v) {
     v = v || {};
     const opt = (list, cur) => '<option value=""></option>' + list.map(x => '<option' + (x === cur ? " selected" : "") + '>' + esc(x) + '</option>').join("");
     const types = ["Full-time", "Part-time", "Contract", "Temporary"];
     return '<div class="wk-jobcard" data-jobcard><div class="wk-jobhead"><b>Job ' + n + '</b><button type="button" class="icon-btn wk-jobx" data-job-remove aria-label="Remove this job">' + ICONS.close + '</button></div>' +
-      '<div class="field"><input type="text" data-j="Job Title" list="wk_titles" maxlength="120" placeholder="Job title" aria-label="Job title" value="' + esc(v["Job Title"] || "") + '"></div>' +
+      '<div class="field"><input type="text" data-j="Job Title" list="wk_titles" maxlength="120" placeholder="Job title" aria-label="Job title"' + (can("lists", "add", null, { "List": "Job Title" }) ? ' data-sg-add="job titles"' : "") + ' value="' + esc(v["Job Title"] || "") + '"></div>' +
       '<div class="wk-two"><div class="field"><label>Date applied</label><input type="date" data-j="Date Applied" max="' + esc(today()) + '" value="' + esc(v["Date Applied"] || today()) + '"></div>' +
       '<div class="field"><label>Status</label><select data-j="Status">' + listVals("Application Status").map(x => '<option' + (x === (v["Status"] || "Submitted") ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select></div></div>' +
       '<details class="wk-jobmore"><summary>Applied through, posting #, link, pay…</summary>' +
-      '<div class="wk-two"><div class="field"><label>Applied through</label><select data-j="Applied Through">' + opt(listVals("Applied Through"), v["Applied Through"] || "") + '</select></div>' +
+      '<div class="wk-two"><div class="field"><label>Applied through</label><select data-j="Applied Through">' + opt(listVals("Applied Through"), v["Applied Through"] || "") +
+        (can("lists", "add", null, { "List": "Applied Through" }) ? '<option value="__newthrough__">＋ Add new…</option>' : "") + '</select>' +
+        '<input type="text" data-j-new="Applied Through" maxlength="60" placeholder="New site or way" aria-label="New applied through" hidden></div>' +
       '<div class="field"><label>Reference #</label><input type="text" data-j="Reference Number" maxlength="60"></div></div>' +
       '<div class="wk-two"><div class="field"><label>Posting / job #</label><input type="text" data-j="Posting Number" maxlength="60"></div>' +
       '<div class="field"><label>Job type</label><select data-j="Job Type">' + opt(types, "") + '</select></div></div>' +
@@ -699,6 +709,12 @@
         const box = $("[data-jobs]", form);
         const renumber = () => { const cards = $$("[data-jobcard]", box); cards.forEach((c, i) => { c.querySelector(".wk-jobhead b").textContent = "Job " + (i + 1); c.querySelector("[data-job-remove]").hidden = cards.length < 2; }); };
         renumber();
+        form.addEventListener("change", e => {
+          if (!e.target.matches || !e.target.matches('select[data-j="Applied Through"]')) return;
+          const n = e.target.closest(".field").querySelector("[data-j-new]");
+          n.hidden = e.target.value !== "__newthrough__";
+          if (!n.hidden) n.focus();
+        });
         form.addEventListener("click", e => {
           if (e.target.closest("[data-job-add]")) {
             const cards = $$("[data-jobcard]", box), last = cards[cards.length - 1];
@@ -747,6 +763,13 @@
         const jobs = $$("[data-jobcard]", form).map(c => {
           const o = {};
           c.querySelectorAll("[data-j]").forEach(i => { const k = i.dataset.j; if (i.type === "checkbox") { if (i.checked) o[k] = true; } else if (String(i.value).trim() !== "") o[k] = String(i.value).trim(); });
+          const ti = c.querySelector('[data-j="Job Title"]');
+          if (ti.dataset.addNew && ti.dataset.addNew === o["Job Title"]) o["_addTitle"] = true;
+          if (o["Applied Through"] === "__newthrough__") {
+            const nv = String(c.querySelector('[data-j-new="Applied Through"]').value || "").trim();
+            if (!nv) throw new Error("Type the new Applied through, or pick one from the list.");
+            o["Applied Through"] = nv; o["_addThrough"] = true;
+          }
           return o;
         });
         const named = jobs.filter(j => j["Job Title"]);
@@ -764,8 +787,17 @@
           if (fu) payload.values["Follow Up Date"] = fu;
           if (notes) payload.values["Notes"] = notes;
         }
-        const res = await ctx.save("work.saveApp", payload, r => (r && r.existed ? "Added to your application · " : "Application saved · ") + plural(named.length, "job"));
-        if (res && res.appId) location.hash = "#/work/app/" + encodeURIComponent(res.appId);
+        // A lean save: the reply carries only the rows that changed, merged in here (no full reload).
+        C.busy(true);
+        let res;
+        try { res = await C.api("work.saveApp", Object.assign({ module: "work" }, payload)); }
+        catch (err) { if (["AUTH", "NOT_ALLOWED", "SETUP"].indexOf(err.code) !== -1) { C.authStop(err); return false; } throw err; }
+        finally { C.busy(false); }
+        mergeRows(res.rows || {});
+        C.state.homeStale = true;
+        toast((res.existed ? "Added to your application · " : "Application saved · ") + plural(named.length, "job"));
+        const to = "#/work/app/" + encodeURIComponent(res.appId);
+        if (location.hash !== to) location.hash = to; else C.render();
         return true;
       }
     });

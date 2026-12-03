@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "57";
+  const APP_VERSION = "58";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1191,28 +1191,37 @@
       let items = [], active = -1;
       const values = () => { const dl = document.getElementById(dlId); return dl ? [...dl.options].map(o => o.value).filter(Boolean) : []; };
       const hide = () => { list.hidden = true; active = -1; };
+      // data-sg-add="job titles": people who may add list values get "＋ Add “…” to job titles";
+      // picking it marks the box (data-add-new) so the save adds the value to the list.
+      const addTo = input.dataset.sgAdd || "";
       function update() {
-        const q = input.value.trim().toLowerCase();
+        const raw = input.value.trim(), q = raw.toLowerCase();
+        if (input.dataset.addNew && input.dataset.addNew !== raw) delete input.dataset.addNew;
         if (!q) { hide(); return; }
-        items = values().filter(v => v.toLowerCase().indexOf(q) !== -1)
+        const all = values();
+        items = all.filter(v => v.toLowerCase().indexOf(q) !== -1)
           .sort((a, b) => (a.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.toLowerCase().indexOf(q) === 0 ? 0 : 1) || a.localeCompare(b)).slice(0, 8);
-        if (!items.length || (items.length === 1 && items[0].toLowerCase() === q)) { hide(); return; }
-        list.innerHTML = items.map((v, i) => '<div class="ss-opt" role="option" data-i="' + i + '">' + esc(v) + '</div>').join("");
+        const exact = all.some(v => v.toLowerCase() === q);
+        const canAdd = addTo && !exact && input.dataset.addNew !== raw;
+        if ((!items.length || (items.length === 1 && items[0].toLowerCase() === q)) && !canAdd) { hide(); return; }
+        list.innerHTML = items.map((v, i) => '<div class="ss-opt" role="option" data-i="' + i + '">' + esc(v) + '</div>').join("") +
+          (canAdd ? '<div class="ss-opt special" role="option" data-add="1">＋ Add “' + esc(raw) + '” to ' + esc(addTo) + '</div>' : "");
         list.hidden = false; active = -1;
       }
       const pick = v => { input.value = v; input.dispatchEvent(new Event("change", { bubbles: true })); hide(); };
+      const addNew = () => { const raw = input.value.trim(); input.value = raw; input.dataset.addNew = raw; input.dispatchEvent(new Event("change", { bubbles: true })); hide(); };
       const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) els[active].classList.add("hl"); };
       input.addEventListener("input", update);
       input.addEventListener("keydown", e => {
         if (list.hidden) return;
         if (e.key === "ArrowDown") { e.preventDefault(); mark(active + 1); }
         else if (e.key === "ArrowUp") { e.preventDefault(); mark(active - 1); }
-        else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(items[active]); }
+        else if (e.key === "Enter" && active >= 0) { e.preventDefault(); const el = list.querySelectorAll(".ss-opt")[active]; if (el && el.dataset.add) addNew(); else pick(items[active]); }
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); }
         else if (e.key === "Tab") hide();
       });
       list.addEventListener("mousedown", e => e.preventDefault());
-      list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (el) pick(items[+el.dataset.i]); });
+      list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (!el) return; if (el.dataset.add) addNew(); else pick(items[+el.dataset.i]); });
       document.addEventListener("pointerdown", e => { if (!list.hidden && e.target !== input && !list.contains(e.target)) hide(); }, true);
     });
   }

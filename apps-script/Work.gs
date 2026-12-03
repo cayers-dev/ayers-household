@@ -285,15 +285,11 @@ function workAppStatus_(def, appId, user) {
    if (!a) return;
    const jobs = modRows_(def, "jobs").filter(j => j["Application ID"] === appId);
    if (!jobs.length) return;
-   const order = modListValues_(def, "Application Status").map(v => v.value);
-   const groupOf = st => Object.keys(WORK_STATUS_GROUPS).find(g => WORK_STATUS_GROUPS[g].indexOf(st) !== -1) || "Active";
-   const rank = { "Offers": 3, "Interviewing": 2, "Active": 1, "Closed": 0 };
-   const pick = jobs.slice().sort((x, y) => (rank[groupOf(y["Status"])] - rank[groupOf(x["Status"])]) ||
-      (rank[groupOf(x["Status"])] === 0 ? String(workIso_(y["Date Applied"])).localeCompare(String(workIso_(x["Date Applied"]))) : order.indexOf(y["Status"]) - order.indexOf(x["Status"])))[0];
-   if (pick && pick["Status"] !== a["Status"]) {
-      modChange_(def, "applications", a, { "Status": pick["Status"] }, user, "Status from its jobs");
-      modForget_(def, "applications");
-      workAppTask_(def, modRows_(def, "applications").find(r => r["Application ID"] === appId), user);
+   const st = workPickStatus_(def, jobs);
+   if (st && st !== a["Status"]) {
+      modChange_(def, "applications", a, { "Status": st }, user, "Status from its jobs");
+      // The follow-up task shows the status; only touched when there is a follow-up.
+      if (a["Follow Up Date"]) workAppTask_(def, Object.assign({}, a, { "Status": st }), user);
    }
 }
 function workAfterDelete_(tableKey, row, user) {
@@ -367,6 +363,7 @@ function workFollowUp_(req, user) {
 // ------------------------------------------------------------
 function workSaveApp_(req, user) {
    const def = workDef_(), T = def.tables;
+   modPrefetch_(def);   // one read of the whole spreadsheet; every check below works from it
    const seesAll = workSeesAll_(user, "applications");
    const person = seesAll && req.person ? String(req.person) : user.id;
    if (!coreGetUsers_().some(u => u.id === person)) throw coreError_("INVALID", "Pick who applied.");
@@ -377,17 +374,35 @@ function workSaveApp_(req, user) {
       if (!workAppVisible_(user, app)) throw coreError_("NOT_FOUND", "That application isn't here.");
    }
    if (!jobsIn.length && !app) throw coreError_("INVALID", "Add at least one job you applied for.");
-   // Check every job before anything is saved.
+   // New Job Title / Applied Through values typed in the form (editors and admins): checked first,
+   // added to the lists before the jobs are checked against them.
+   const newVals = [], seen = {};
+   jobsIn.forEach(j => {
+      [["Job Title", "_addTitle"], ["Applied Through", "_addThrough"]].forEach(p => {
+         const v = String(j[p[0]] || "").replace(/\s+/g, " ").trim();
+         if (!j[p[1]] || !v) return;
+         j[p[0]] = v;
+         const k = p[0] + "|" + v.toLowerCase();
+         if (seen[k] || modListValues_(def, p[0]).some(x => x.value.toLowerCase() === v.toLowerCase())) return;
+         modRequire_(user, def, T.lists, "add", null, { "List": p[0], "Value": v });
+         seen[k] = true; newVals.push({ "List": p[0], "Value": v, "Sort": "" });
+      });
+   });
+   const today = vehToday_();
    const jobVals = jobsIn.map((j, i) => {
-      const raw = Object.assign({ "Status": "Submitted", "Date Applied": vehToday_() }, j);
-      delete raw["Application ID"];
+      const raw = Object.assign({ "Status": "Submitted", "Date Applied": today }, j);
+      delete raw["Application ID"]; delete raw["_addTitle"]; delete raw["_addThrough"];
+      // A value just added to Applied Through isn't on the list yet: checked after it's added.
+      const through = seen["Applied Through|" + String(raw["Applied Through"] || "").toLowerCase()] ? raw["Applied Through"] : null;
+      if (through) delete raw["Applied Through"];
       modRequire_(user, def, T.jobs, "add", null, raw);
       const v = modClean_(def, T.jobs, raw, user, null);
-      if (v["Date Applied"] && workIso_(v["Date Applied"]) > vehToday_()) throw coreError_("INVALID", "Job " + (i + 1) + ": the date applied can't be in the future.");
+      if (through) v["Applied Through"] = through;
+      if (v["Date Applied"] && workIso_(v["Date Applied"]) > today) throw coreError_("INVALID", "Job " + (i + 1) + ": the date applied can't be in the future.");
       return v;
    });
    let companyId = app ? app["Company ID"] : String(req.companyId || "");
-   let existed = !!app;
+   let existed = !!app, newCompany = false;
    if (!app) {
       const live = modRows_(def, "applications").filter(a => a["Person"] === person);
       const used = {}; live.forEach(a => used[a["Company ID"]] = true);
@@ -402,34 +417,59 @@ function workSaveApp_(req, user) {
          else {
             modRequire_(user, def, T.companies, "add", null, { "Name": name });
             companyId = modInsert_(def, "companies", modClean_(def, T.companies, { "Name": name }, user, null), user);
-            modForget_(def, "companies");
+            newCompany = true;
          }
       }
       app = live.find(a => a["Company ID"] === companyId) || null;
       existed = !!app;
-      if (!app) {
-         const raw = Object.assign({}, req.values || {}, { "Person": person, "Company ID": companyId });
-         modRequire_(user, def, T.applications, "add", null, raw);
-         let v = modClean_(def, T.applications, raw, user, null);
-         v = workBeforeSave_("applications", v, null, user);
-         v["Status"] = (jobVals[0] || {})["Status"] || "Submitted";
-         const id = modInsert_(def, "applications", v, user);
-         modForget_(def, "applications");
-         app = modRows_(def, "applications").find(a => a["Application ID"] === id);
-      }
    }
-   if (existed && req.values && Object.keys(req.values).some(k => String(req.values[k] || "") !== "")) {
-      const raw = {}; Object.keys(req.values).forEach(k => { if (String(req.values[k] || "") !== "") raw[k] = req.values[k]; });
-      modRequire_(user, def, T.applications, "edit", app, raw);
-      const v = modClean_(def, T.applications, raw, user, app);
-      modChange_(def, "applications", app, v, user, "Updated with new jobs");
+   const listIds = newVals.length ? modBulkInsert_(def, "lists", newVals, user) : [];
+   // The application's status from its jobs (old and new), worked out here instead of re-reading.
+   const allJobs = (app ? modRows_(def, "jobs").filter(j => j["Application ID"] === app["Application ID"]) : []).concat(jobVals);
+   const status = workPickStatus_(def, allJobs);
+   let appValues = null;
+   if (!app) {
+      const raw = Object.assign({}, req.values || {}, { "Person": person, "Company ID": companyId });
+      modRequire_(user, def, T.applications, "add", null, raw);
+      let v = modClean_(def, T.applications, raw, user, null);
+      v = workBeforeSave_("applications", v, null, user);
+      v["Status"] = status || "Submitted";
+      const id = modInsert_(def, "applications", v, user);
+      app = Object.assign({ "Application ID": id }, v);
+   } else {
+      appValues = {};
+      if (req.values) Object.keys(req.values).forEach(k => { if (String(req.values[k] || "") !== "") appValues[k] = req.values[k]; });
+      if (Object.keys(appValues).length) { modRequire_(user, def, T.applications, "edit", app, appValues); appValues = modClean_(def, T.applications, appValues, user, app); }
+      if (status && status !== app["Status"]) appValues["Status"] = status;
+      if (Object.keys(appValues).length) modChange_(def, "applications", app, appValues, user, "Jobs added");
    }
-   const jobIds = jobVals.map(v => { v["Application ID"] = app["Application ID"]; return modInsert_(def, "jobs", v, user); });
-   modForget_(def, "jobs");
-   workAppStatus_(def, app["Application ID"], user);
-   modForget_(def, "applications");
-   workAppTask_(def, modRows_(def, "applications").find(a => a["Application ID"] === app["Application ID"]), user);
-   return { appId: app["Application ID"], jobIds: jobIds, existed: existed, companyId: companyId };
+   const appId = app["Application ID"];
+   const jobIds = modBulkInsert_(def, "jobs", jobVals.map(v => Object.assign({ "Application ID": appId }, v)), user);
+   jobVals.forEach((v, i) => modLog_(def, user, "Add", T.jobs.label, v["Job Title"] + " (" + jobIds[i] + ")", ""));
+   // The follow-up task only matters when the application has a follow-up date.
+   const merged = Object.assign({}, app, appValues || {});
+   if (merged["Follow Up Date"]) workAppTask_(def, merged, user);
+   // The rows the app needs to show the change, built from what was just written (no re-reading).
+   const stamp = { "Added By": user.id, "Added At": new Date(), "Deleted": false };
+   const clean = r => { const o = Object.assign({}, r); delete o._row; return o; };
+   const rows = {
+      applications: [clean(existed ? merged : Object.assign({}, stamp, merged))],
+      jobs: jobVals.map((v, i) => Object.assign({ "Job ID": jobIds[i], "Application ID": appId }, v, stamp)),
+      companies: newCompany ? [Object.assign({ "Company ID": companyId, "Name": String(req.companyName || "").replace(/\s+/g, " ").trim() }, stamp)] : [],
+      lists: newVals.map((n, i) => Object.assign({ "List Value ID": listIds[i], "Active": true }, n, stamp))
+   };
+   return { appId: appId, jobIds: jobIds, existed: existed, companyId: companyId, rows: rows };
+}
+// The status an application shows for a set of jobs: the furthest-along open job (offers, then
+// interviews, then active), or, when every job is closed, the latest job's status.
+function workPickStatus_(def, jobs) {
+   if (!jobs.length) return "";
+   const order = modListValues_(def, "Application Status").map(v => v.value);
+   const groupOf = st => Object.keys(WORK_STATUS_GROUPS).find(g => WORK_STATUS_GROUPS[g].indexOf(st) !== -1) || "Active";
+   const rank = { "Offers": 3, "Interviewing": 2, "Active": 1, "Closed": 0 };
+   const pick = jobs.slice().sort((x, y) => (rank[groupOf(y["Status"])] - rank[groupOf(x["Status"])]) ||
+      (rank[groupOf(x["Status"])] === 0 ? String(workIso_(y["Date Applied"])).localeCompare(String(workIso_(x["Date Applied"]))) : order.indexOf(y["Status"]) - order.indexOf(x["Status"])))[0];
+   return pick ? pick["Status"] : "";
 }
 
 // Before jobs had their own dates: copy each application's date and submission details onto its
