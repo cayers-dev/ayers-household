@@ -466,8 +466,10 @@
   const statusPill = s => '<span class="pill wk-st wk-st-' + esc(groupOf(s).toLowerCase()) + '">' + esc(s || "") + '</span>';
   const statusTxt = s => '<span class="wk-stt wk-st-' + esc(groupOf(s).toLowerCase()) + '">' + esc(s || "") + '</span>';
 
+  // An application on the list: only its jobs that match the chosen filter (and Show inactive).
   function appRow(a) {
-    const fu = nextFu(a), js = shownJobs(a);
+    const f = wk.appFilter || "All";
+    const fu = nextFu(a), js = shownJobs(a).filter(j => f === "All" || groupOf(j["Status"]) === f);
     const head = [a["Application ID"], D().seesAll.applications && a["Person"] !== me() ? uname(a["Person"]) : ""].filter(Boolean).join(" · ");
     const jobLines = js.slice(0, 4).map(j => '<div class="sub wk-jobline">' + esc(j["Job Title"] + (jobDate(j) ? " · " + short(jobDate(j)) : "")) + ' · ' + statusTxt(j["Status"]) + '</div>').join("") +
       (js.length > 4 ? '<div class="sub">' + esc("+" + (js.length - 4) + " more") + '</div>' : "") +
