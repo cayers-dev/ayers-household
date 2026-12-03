@@ -278,7 +278,7 @@
             if (e.target.closest("[data-newname]")) { sugg.hidden = true; }
           });
           pk.addEventListener("click", e => { if (!e.target.closest("[data-unpick]")) return; picked = ""; pk.hidden = true; name.hidden = false; showNew(true); name.focus(); name.select(); });
-          setTimeout(() => name.focus(), 50);
+          setTimeout(() => C.focusIfKeyboard(name), 50);
         }
         form.addEventListener("click", e => {
           const r = e.target.closest("[data-rate]");

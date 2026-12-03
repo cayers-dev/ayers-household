@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "55";
+  const APP_VERSION = "56";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1147,7 +1147,9 @@
       list.hidden = true; input.setAttribute("aria-expanded", "false"); show();
     };
     const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) { els[active].classList.add("hl"); els[active].scrollIntoView({ block: "nearest" }); } };
-    input.addEventListener("focus", () => { input.select(); open(""); });
+    // On focus the box empties (the current choice shows as the hint) so typing filters right away,
+    // without selecting the text (which pops up the phone's copy / paste bar).
+    input.addEventListener("focus", () => { const o = current(); input.placeholder = o && o.value !== "" ? textOf(o) : "Type to search…"; input.value = ""; open(""); });
     input.addEventListener("click", () => { if (list.hidden) open(""); });
     input.addEventListener("input", () => open(input.value));
     input.addEventListener("keydown", e => {
@@ -1159,7 +1161,9 @@
     });
     list.addEventListener("mousedown", e => e.preventDefault());
     list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (el) pick(items[+el.dataset.i]); });
-    input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) closeList(); }, 120));
+    // The list closes on a tap outside it (not on blur: on a phone the box can lose focus before
+    // the tap on a choice lands, which made the list vanish and the screen jump).
+    document.addEventListener("pointerdown", e => { if (!list.hidden && !wrap.contains(e.target)) closeList(); }, true);
     sel.addEventListener("change", show);
     // Code that sets the value directly (no change event) still updates the box.
     ["value", "selectedIndex"].forEach(k => {
@@ -1177,7 +1181,8 @@
     plural: plural, ICONS: ICONS, svg: svg, tile: tile, section: section, moduleIcon: moduleIcon, isAdmin: isAdmin, ROLE_TEXT: ROLE_TEXT,
     parseRoute: parseRoute,
     registerModule: (key, viewFn, resetFn) => { MODULE_VIEWS[key] = viewFn; if (resetFn) MODULE_RESETS[key] = resetFn; },
-    checkPerms: checkPerms, enhanceSelects: enhanceSelects
+    checkPerms: checkPerms, enhanceSelects: enhanceSelects,
+    focusIfKeyboard: el => { try { if (el && !window.matchMedia("(pointer: coarse)").matches) el.focus(); } catch (e) { /* ignore */ } }
   };
 
   // Reload when a newer version is published.

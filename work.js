@@ -707,14 +707,14 @@
             renumber();
             const nc = $$("[data-jobcard]", box).pop();
             if (C.enhanceSelects) C.enhanceSelects(nc);
-            nc.querySelector('[data-j="Job Title"]').focus();
+            C.focusIfKeyboard(nc.querySelector('[data-j="Job Title"]'));
           }
           const rm = e.target.closest("[data-job-remove]");
           if (rm) { rm.closest("[data-jobcard]").remove(); renumber(); }
         });
         // Company: type to find yours (or a shared one); a new name makes the company.
         const ci = $("#wk_company", form);
-        if (!ci) { const t0 = box.querySelector('[data-j="Job Title"]'); if (t0) setTimeout(() => t0.focus(), 50); return; }
+        if (!ci) { const t0 = box.querySelector('[data-j="Job Title"]'); if (t0) setTimeout(() => C.focusIfKeyboard(t0), 50); return; }
         const sugg = $(".drk-sugg", form), already = $(".wk-already", form), ps = $("#wk_person", form);
         const showAlready = () => {
           const ex = existingFor(person, companyId, companyId ? "" : ci.value);
@@ -737,11 +737,11 @@
           const b = e.target.closest("[data-co]");
           if (b) { companyId = b.dataset.co; ci.value = companyName(companyId); }
           sugg.hidden = true; showAlready();
-          const t0 = box.querySelector('[data-j="Job Title"]'); if (t0 && !t0.value) t0.focus();
+          const t0 = box.querySelector('[data-j="Job Title"]'); if (t0 && !t0.value) C.focusIfKeyboard(t0);
         });
         if (ps) ps.addEventListener("change", () => { person = ps.value; showAlready(); });
         showAlready();
-        if (!companyId) setTimeout(() => ci.focus(), 50);
+        if (!companyId) setTimeout(() => C.focusIfKeyboard(ci), 50);
       },
       onSubmit: async (vals, form) => {
         const jobs = $$("[data-jobcard]", form).map(c => {
