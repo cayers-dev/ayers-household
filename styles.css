@@ -1325,7 +1325,8 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .ss-box { position: relative; }
 .ss-input { width: 100%; box-sizing: border-box; padding: 10px 34px 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
 .ss-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
-.ss-caret { position: absolute; right: 12px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none; }
+.ss-caret { position: absolute; right: 0; top: 0; bottom: 0; width: 38px; cursor: pointer; }
+.ss-caret::after { content: ""; position: absolute; right: 14px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
 .ss-list { margin-top: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px rgba(0,0,0,.12); }
 .ss-opt { padding: 10px 12px; font-size: 15px; cursor: pointer; border-top: 1px solid var(--border); }
 .ss-opt:first-child, .ss-group + .ss-opt { border-top: 0; }
@@ -1356,3 +1357,16 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .wk-offbtn { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; }
 .sg-list { margin: 4px 0 8px; }
 .wk-job a.body { color: inherit; text-decoration: none; min-width: 0; }
+.wk-fu { display: inline-flex; align-items: center; gap: 4px; flex: none; background: #fff1d6; color: #8a5a00; }
+.wk-fu svg { width: 14px; height: 14px; }
+.wk-fu.over { background: var(--danger-soft); color: var(--danger); }
+@media (prefers-color-scheme: dark) { .wk-fu { background: #3d2e10; color: #f3c56b; } }
+.wk-fut { color: #8a5a00; font-weight: 650; }
+@media (prefers-color-scheme: dark) { .wk-fut { color: #f3c56b; } }
+.wk-fuhead { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.wk-fuhead select { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+.wk-company { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 4px; font-size: 16px; font-weight: 650; color: var(--primary); text-decoration: none; }
+.wk-company svg { width: 18px; height: 18px; }
+.sg-box { position: relative; }
+.sg-box .sg-input { padding-right: 34px; }
+.drk-sugg { max-height: 260px; overflow-y: auto; }

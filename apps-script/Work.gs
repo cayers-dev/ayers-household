@@ -134,6 +134,7 @@ function workDef_() {
                { name: "Cover Letter", type: "bool", readOnly: true, hidden: true },
                { name: "Status", type: "text", readOnly: true, hidden: true },
                { name: "Follow Up Date", type: "date" },
+               { name: "Follow Up Note", label: "Follow-up about", type: "text", hint: "What to follow up on" },
                { name: "Follow Up Done", type: "bool" },
                { name: "Files", label: "Images / files", type: "file" },
                { name: "Notes", type: "longtext" }
@@ -194,6 +195,7 @@ function workDef_() {
          clearFile:   { fn: workClearFile_, write: true },
          saveReceipt: { fn: workSaveReceipt_, write: true },
          saveApp:     { fn: workSaveApp_, write: true },
+         setStatus:   { fn: workSetStatus_, write: true },
          followUp:    { fn: workFollowUp_, write: true }
       }
    };
@@ -321,7 +323,7 @@ function workAppTask_(def, a, user) {
    try {
       if (!a["Follow Up Date"] || a["Deleted"]) { tasksUpsertAuto_(key, null, user); return; }
       tasksUpsertAuto_(key, {
-         "Title": "Follow up · " + workCompanyName_(def, a["Company ID"]), "Notes": "Application " + a["Application ID"] + (a["Status"] ? " (" + a["Status"] + ")" : "") + ".",
+         "Title": "Follow up · " + workCompanyName_(def, a["Company ID"]), "Notes": (a["Follow Up Note"] ? a["Follow Up Note"] + "\n" : "") + "Application " + a["Application ID"] + (a["Status"] ? " (" + a["Status"] + ")" : "") + ".",
          "Assigned To": a["Person"] || "", "Due Date": workIso_(a["Follow Up Date"]), "Category": "Work", "Source": "Work " + a["Application ID"], "Done": a["Follow Up Done"] === true
       }, user);
    } catch (e) { console.warn("Work task not updated: " + e); }
@@ -503,6 +505,39 @@ function workCommsToJobs_(owner) {
       n++;
    });
    return n;
+}
+
+// A job's new status, quickly: one read of the spreadsheet, the job, its status note and the
+// application's status written, and only the changed rows sent back (no full reload).
+// req: { jobId, status } -> { rows: { jobs, applications, comms } }
+function workSetStatus_(req, user) {
+   const def = workDef_(), T = def.tables;
+   modPrefetch_(def);
+   const job = modFind_(def, "jobs", req.jobId);
+   const app = modFind_(def, "applications", job["Application ID"]);
+   if (!workAppVisible_(user, app)) throw coreError_("NOT_FOUND", "That job isn't here.");
+   const raw = { "Status": String(req.status || "") };
+   modRequire_(user, def, T.jobs, "edit", job, raw);
+   const v = modClean_(def, T.jobs, raw, user, job);
+   if (!v["Status"]) throw coreError_("INVALID", "Pick a status.");
+   const rows = { jobs: [], applications: [], comms: [] };
+   const clean = r => { const o = Object.assign({}, r); delete o._row; return o; };
+   if (v["Status"] === job["Status"]) return { rows: rows };
+   const was = job["Status"];
+   // The application's jobs with the new status, taken before writing (no re-read afterwards).
+   const jobs = modRows_(def, "jobs").filter(j => j["Application ID"] === app["Application ID"]).map(j => j["Job ID"] === job["Job ID"] ? Object.assign({}, j, v) : j);
+   modChange_(def, "jobs", job, v, user, "Status");
+   rows.jobs.push(clean(Object.assign({}, job, v)));
+   const note = { "Application ID": app["Application ID"], "Job ID": job["Job ID"], "When": new Date(), "Type": "Note", "Summary": "Status: " + (was || "(none)") + " → " + v["Status"] };
+   const noteId = modBulkInsert_(def, "comms", [note], user)[0];
+   rows.comms.push(Object.assign({ "Log ID": noteId, "Added By": user.id, "Added At": new Date(), "Deleted": false }, note));
+   const st = workPickStatus_(def, jobs);
+   if (st && st !== app["Status"]) {
+      modChange_(def, "applications", app, { "Status": st }, user, "Status from its jobs");
+      if (app["Follow Up Date"]) workAppTask_(def, Object.assign({}, app, { "Status": st }), user);
+      rows.applications.push(clean(Object.assign({}, app, { "Status": st })));
+   }
+   return { rows: rows };
 }
 
 // Before jobs had their own dates: copy each application's date and submission details onto its
@@ -695,14 +730,16 @@ function workHome_(user, days) {
    if (see("applications")) {
       const today = vehToday_(), horizon = vehAddDays_(today, days || 30);
       const mine = modRows_(def, "applications").filter(a => a["Person"] === user.id);
-      const closed = WORK_STATUS_GROUPS["Closed"].concat(["Accepted"]);
-      const open = mine.filter(a => closed.indexOf(a["Status"]) === -1);
-      if (open.length) parts.push(open.length + (open.length === 1 ? " open application" : " open applications"));
+      // Counts jobs applied for with an active status (not declined, rejected, withdrawn or no response).
+      const mineIds = {}; mine.forEach(a => mineIds[a["Application ID"]] = true);
+      const closed = WORK_STATUS_GROUPS["Closed"];
+      const active = modRows_(def, "jobs").filter(j => mineIds[j["Application ID"]] && closed.indexOf(j["Status"]) === -1).length;
+      if (active) parts.push(active + (active === 1 ? " active application" : " active applications"));
       if (!workTasksOn_()) {
          const push = (title, date, href) => out.dueSoon.push({ title: title, when: (date < today ? "Overdue since " : "Due ") + vehNiceDate_(date), sortKey: date, href: href, owner: user.id, ownerName: user.name });
          mine.forEach(a => { const d = workIso_(a["Follow Up Date"]); if (d && a["Follow Up Done"] !== true && d <= horizon) push("Follow up · " + workCompanyName_(def, a["Company ID"]), d, "#/work/app/" + encodeURIComponent(a["Application ID"])); });
          const ids = {}; mine.forEach(a => ids[a["Application ID"]] = a);
-         modRows_(def, "comms").forEach(c => { const a = ids[c["Application ID"]], d = workIso_(c["Follow Up Date"]); if (a && d && c["Follow Up Done"] !== true && d <= horizon) push("Follow up · " + workCompanyName_(def, a["Company ID"]), d, "#/work/app/" + encodeURIComponent(a["Application ID"])); });
+         modRows_(def, "comms").forEach(c => { const a = ids[c["Application ID"]], d = workIso_(c["Follow Up Date"]); if (a && d && c["Follow Up Done"] !== true && d <= horizon) push("Follow up · " + workCompanyName_(def, a["Company ID"]), d, c["Job ID"] ? "#/work/job/" + encodeURIComponent(c["Job ID"]) : "#/work/app/" + encodeURIComponent(a["Application ID"])); });
       }
    }
    if (parts.length) out.summary = parts.join(" · ");

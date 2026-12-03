@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "59";
+  const APP_VERSION = "60";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -408,7 +408,7 @@
     if (!MODULE_VIEWS[route.name] || !route.args.length) return "";
     const key = moduleOfRoute(route.name), m = state.modules.find(x => x.key === key);
     if (!m) return "";
-    return '<a class="icon-btn mod-home-btn" href="#/' + route.name + '" aria-label="' + esc(m.name) + ' home" title="' + esc(m.name) + ' home">' + moduleIcon(key) + '</a>';
+    return '<a class="icon-btn mod-home-btn" data-act="mod-home" data-key="' + esc(key) + '" href="#/' + route.name + '" aria-label="' + esc(m.name) + ' home" title="' + esc(m.name) + ' home">' + moduleIcon(key) + '</a>';
   }
 
   function render() {
@@ -1019,6 +1019,8 @@
     switch (d.act) {
       case "back": if (history.length > 1) history.back(); else location.hash = "#/"; break;
       case "refresh": refresh(); break;
+      // Module home button: go to the module's home with fresh data.
+      case "mod-home": if (MODULE_RESETS[d.key]) { try { MODULE_RESETS[d.key](); } catch (x) { /* ignore */ } } refreshInBackground(); break;
       case "sign-out": signOut(); break;
       case "due-days": dueDaysForm(); break;
       case "task-done": {
@@ -1149,8 +1151,10 @@
     const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) { els[active].classList.add("hl"); els[active].scrollIntoView({ block: "nearest" }); } };
     // On focus the box empties (the current choice shows as the hint) so typing filters right away,
     // without selecting the text (which pops up the phone's copy / paste bar).
-    input.addEventListener("focus", () => { const o = current(); input.placeholder = o && o.value !== "" ? textOf(o) : "Type to search…"; input.value = ""; open(""); });
-    input.addEventListener("click", () => { if (list.hidden) open(""); });
+    const fresh = () => { const o = current(); input.placeholder = o && o.value !== "" ? textOf(o) : "Type to search…"; input.value = ""; open(""); };
+    input.addEventListener("focus", fresh);
+    input.addEventListener("click", () => { if (list.hidden) fresh(); });
+    wrap.querySelector(".ss-caret").addEventListener("click", () => { if (list.hidden) { input.focus(); fresh(); } else closeList(); });
     input.addEventListener("input", () => open(input.value));
     input.addEventListener("keydown", e => {
       if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(""); mark(active + 1); }
@@ -1183,27 +1187,42 @@
       input.dataset.sg = "1";
       input.removeAttribute("list");
       input.setAttribute("autocomplete", "off");
+      // A box with a down arrow, like the other dropdowns: tap it to see every suggestion.
+      const box = document.createElement("div");
+      box.className = "ss-box sg-box";
+      input.parentNode.insertBefore(box, input);
+      box.appendChild(input);
+      const caret = document.createElement("span");
+      caret.className = "ss-caret sg-caret";
+      box.appendChild(caret);
+      input.classList.add("sg-input");
       const list = document.createElement("div");
       list.className = "ss-list sg-list";
       list.setAttribute("role", "listbox");
       list.hidden = true;
-      input.parentNode.insertBefore(list, input.nextSibling);
+      box.parentNode.insertBefore(list, box.nextSibling);
       let items = [], active = -1;
       const values = () => { const dl = document.getElementById(dlId); return dl ? [...dl.options].map(o => o.value).filter(Boolean) : []; };
       const hide = () => { list.hidden = true; active = -1; };
       // data-sg-add="job titles": people who may add list values get "＋ Add “…” to job titles";
       // picking it marks the box (data-add-new) so the save adds the value to the list.
       const addTo = input.dataset.sgAdd || "";
-      function update() {
+      // Empty box: every suggestion (A–Z). Typed: the matches, best first.
+      function update(opening) {
         const raw = input.value.trim(), q = raw.toLowerCase();
         if (input.dataset.addNew && input.dataset.addNew !== raw) delete input.dataset.addNew;
-        if (!q) { hide(); return; }
         const all = values();
-        items = all.filter(v => v.toLowerCase().indexOf(q) !== -1)
-          .sort((a, b) => (a.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.toLowerCase().indexOf(q) === 0 ? 0 : 1) || a.localeCompare(b)).slice(0, 8);
+        if (!q) {
+          if (!opening || !all.length) { hide(); return; }
+          items = all.slice().sort((a, b) => a.localeCompare(b));
+        } else {
+          items = all.filter(v => v.toLowerCase().indexOf(q) !== -1)
+            .sort((a, b) => (a.toLowerCase().indexOf(q) === 0 ? 0 : 1) - (b.toLowerCase().indexOf(q) === 0 ? 0 : 1) || a.localeCompare(b));
+          if (!opening) items = items.slice(0, 8);
+        }
         const exact = all.some(v => v.toLowerCase() === q);
-        const canAdd = addTo && !exact && input.dataset.addNew !== raw;
-        if ((!items.length || (items.length === 1 && items[0].toLowerCase() === q)) && !canAdd) { hide(); return; }
+        const canAdd = addTo && q && !exact && input.dataset.addNew !== raw;
+        if ((!items.length || (!opening && items.length === 1 && items[0].toLowerCase() === q)) && !canAdd) { hide(); return; }
         list.innerHTML = items.map((v, i) => '<div class="ss-opt" role="option" data-i="' + i + '">' + esc(v) + '</div>').join("") +
           (canAdd ? '<div class="ss-opt special" role="option" data-add="1">＋ Add “' + esc(raw) + '” to ' + esc(addTo) + '</div>' : "");
         list.hidden = false; active = -1;
@@ -1211,7 +1230,10 @@
       const pick = v => { input.value = v; input.dispatchEvent(new Event("change", { bubbles: true })); hide(); };
       const addNew = () => { const raw = input.value.trim(); input.value = raw; input.dataset.addNew = raw; input.dispatchEvent(new Event("change", { bubbles: true })); hide(); };
       const mark = i => { const els = list.querySelectorAll(".ss-opt"); els.forEach(e => e.classList.remove("hl")); active = Math.max(-1, Math.min(i, els.length - 1)); if (els[active]) els[active].classList.add("hl"); };
-      input.addEventListener("input", update);
+      input.addEventListener("input", () => update(false));
+      input.addEventListener("focus", () => update(true));
+      input.addEventListener("click", () => { if (list.hidden) update(true); });
+      caret.addEventListener("click", () => { if (list.hidden) { input.focus(); update(true); } else hide(); });
       input.addEventListener("keydown", e => {
         if (list.hidden) return;
         if (e.key === "ArrowDown") { e.preventDefault(); mark(active + 1); }
@@ -1222,7 +1244,7 @@
       });
       list.addEventListener("mousedown", e => e.preventDefault());
       list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (!el) return; if (el.dataset.add) addNew(); else pick(items[+el.dataset.i]); });
-      document.addEventListener("pointerdown", e => { if (!list.hidden && e.target !== input && !list.contains(e.target)) hide(); }, true);
+      document.addEventListener("pointerdown", e => { if (!list.hidden && !box.contains(e.target) && !list.contains(e.target)) hide(); }, true);
     });
   }
   new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) { enhanceSelects(document); enhanceSuggest(document); } }).observe(document.body, { childList: true, subtree: true });

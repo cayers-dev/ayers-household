@@ -263,16 +263,22 @@
           pk.hidden = false; showNew(false);
         };
         if (name) {
-          name.addEventListener("input", () => {
+          // Tap the box: every drink (A–Z); type: the matches.
+          const showDr = opening => {
             const q = name.value.trim().toLowerCase();
-            if (!q) { sugg.hidden = true; return; }
-            const hits = rows("drinks").filter(d => [d["Name"], d["Brand"], d["Flavor"]].some(x => String(x || "").toLowerCase().indexOf(q) !== -1))
-              .sort((a, b) => (String(a["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) - (String(b["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) || String(a["Name"]).localeCompare(String(b["Name"]))).slice(0, 6);
+            if (!q && !opening) { sugg.hidden = true; return; }
+            let hits = rows("drinks").filter(d => !q || [d["Name"], d["Brand"], d["Flavor"]].some(x => String(x || "").toLowerCase().indexOf(q) !== -1))
+              .sort((a, b) => (q ? (String(a["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) - (String(b["Name"]).toLowerCase().indexOf(q) === 0 ? 0 : 1) : 0) || String(a["Name"]).localeCompare(String(b["Name"])));
+            if (q && !opening) hits = hits.slice(0, 8);
             const exact = hits.some(d => String(d["Name"]).toLowerCase() === q);
             sugg.innerHTML = hits.map(d => '<button type="button" data-pick="' + esc(d["Drink ID"]) + '"><b>' + esc(d["Name"]) + '</b> <span>' + esc([d["Brand"], d["Type"]].filter(Boolean).join(" · ")) + '</span></button>').join("") +
-              (exact ? "" : '<button type="button" class="new" data-newname>＋ New drink “' + esc(name.value.trim()) + '”</button>');
-            sugg.hidden = false;
-          });
+              (exact || !q ? "" : '<button type="button" class="new" data-newname>＋ New drink “' + esc(name.value.trim()) + '”</button>');
+            sugg.hidden = !sugg.innerHTML;
+          };
+          name.addEventListener("input", () => showDr(false));
+          name.addEventListener("focus", () => showDr(true));
+          name.addEventListener("click", () => { if (sugg.hidden) showDr(true); });
+          form.addEventListener("pointerdown", ev => { if (!sugg.hidden && !name.contains(ev.target) && !sugg.contains(ev.target)) sugg.hidden = true; }, true);
           sugg.addEventListener("click", e => {
             const b = e.target.closest("[data-pick]"); if (b) { pick(b.dataset.pick); return; }
             if (e.target.closest("[data-newname]")) { sugg.hidden = true; }
