@@ -655,9 +655,10 @@
       const items = [];
       rows("applications").filter(a => a["Person"] === me()).forEach(a => followUps(a).forEach(f => { if (f.date <= horizon) items.push({ a: a, f: f }); }));
       items.sort((x, y) => String(x.f.date).localeCompare(String(y.f.date)));
-      if (items.length) fuHtml = section("Follow-ups", '<div class="card list">' + items.map(x => linkRow("#/work/app/" + encodeURIComponent(x.a["Application ID"]), IC.brief, companyName(x.a["Company ID"]), (x.f.date < today() ? "Overdue since " : "By ") + day(x.f.date) + " · " + x.f.text)).join("") + '</div>');
+      if (items.length) fuHtml = section("Follow-ups", '<div class="card list">' + items.map(x => linkRow(x.f.job ? "#/work/job/" + encodeURIComponent(x.f.job) : "#/work/app/" + encodeURIComponent(x.a["Application ID"]), IC.brief, companyName(x.a["Company ID"]), (x.f.date < today() ? "Overdue since " : "By ") + day(x.f.date) + " · " + x.f.text)).join("") + '</div>');
     }
-    const html = '<div class="home-grid vh-tiles">' + tiles.join("") + '</div>' + (quick.length ? '<div class="actions" style="margin:4px 0 8px">' + quick.join("") + '</div>' : "") + fuHtml +
+    const html = (quick.length ? section("Quick entries", '<div class="actions wk-quick">' + quick.join("") + '</div>') : "") +
+      '<div class="home-grid vh-tiles">' + tiles.join("") + '</div>' + fuHtml +
       (C.isAdmin() ? '<p class="hint"><a href="#/work/deleted">Deleted items</a></p>' : "");
     return { title: "Work", back: true, html: html };
   }

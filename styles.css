@@ -1370,3 +1370,5 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .sg-box { position: relative; }
 .sg-box .sg-input { padding-right: 34px; }
 .drk-sugg { max-height: 260px; overflow-y: auto; }
+.wk-quick { margin: 0 0 4px; flex-wrap: wrap; }
+.wk-quick .btn { flex: 1 1 auto; }
