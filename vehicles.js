@@ -298,14 +298,24 @@
   const dueText = s => s.dueDate ? (s.state === "overdue" ? "Overdue since " : "Due ") + day(s.dueDate) + (s.estimated ? " (est.)" : "") : "No history yet";
   const thumb = v => v["Photo"] ? M.fileHtml(ctx, v["Photo"], "thumb") : '<span class="thumb">' + IC.car + '</span>';
 
+  // Latest known mileage: the newest of purchase, service visits and odometer entries (worked out on
+  // the server); just the purchase mileage for people who can't see service records.
+  function lastMiles(v) {
+    const s = (D().status || {})[v["Vehicle ID"]];
+    if (s && s.miles) return s.miles;
+    const m = v["Mileage at Purchase"];
+    return m !== "" && m !== undefined && m !== null && !isNaN(Number(m)) && v["Purchase Date"] ? { miles: Number(m), date: v["Purchase Date"], source: "Purchase" } : null;
+  }
   function viewHome() {
     const all = rows("vehicles");
     const active = all.filter(v => !sold(v)), gone = all.filter(sold);
     const vRow = v => {
       const nd = see("service") ? nextDue(v["Vehicle ID"]) : null, pl = plateNow(v["Vehicle ID"]);
       const sub = [v["Primary Driver"] ? M.userName(ctx, v["Primary Driver"]) : "", pl ? pl["Plate"] : "", nd ? nd.action + ": " + dueText(nd) : ""].filter(Boolean).join(" · ");
+      const lm = lastMiles(v);
+      const odo = lm ? '<div class="sub vh-odo">' + IC.gauge + '<b>' + esc(miles(lm.miles)) + '</b> · ' + esc(day(lm.date)) + (lm.source === "Purchase" ? " (at purchase)" : "") + '</div>' : "";
       return '<a class="list-item' + (sold(v) ? " dim" : "") + '" href="#/vehicles/v/' + encodeURIComponent(v["Vehicle ID"]) + '">' + thumb(v) +
-        '<div class="body"><div class="title">' + esc(vName(v)) + '</div><div class="sub">' + esc(sub) + '</div></div>' +
+        '<div class="body"><div class="title">' + esc(vName(v)) + '</div>' + odo + (sub ? '<div class="sub">' + esc(sub) + '</div>' : "") + '</div>' +
         (nd && nd.state === "overdue" ? '<span class="pill vh-over">Overdue</span>' : nd && nd.state === "soon" ? '<span class="pill vh-soon">Due soon</span>' : "") + '</a>';
     };
     const tileBtn = (attrs, icon, label, info, cls) => '<a class="home-link ' + (cls || "") + '" ' + attrs + '><span class="home-icon">' + icon + '</span><span class="home-text"><span class="home-label">' + esc(label) + '</span>' +
@@ -334,7 +344,8 @@
       section("Vehicles", M.sortList({ key: "vehicles:list", rows: active, rowHtml: vRow, def: "name", tie: v => vName(v), noun: "vehicle", empty: "No vehicles yet.",
         options: [{ k: "name", label: "Name", value: v => vName(v) }, { k: "year", label: "Year", value: v => Number(v["Year"]) || "", dir: "desc" },
           { k: "driver", label: "Primary driver", group: v => v["Primary Driver"] ? M.userName(ctx, v["Primary Driver"]) : "(no driver)" },
-          { k: "make", label: "Make", group: v => v["Make"] }].concat(see("service") ? [{ k: "due", label: "Next service due", value: v => { const nd = nextDue(v["Vehicle ID"]); return nd && nd.dueDate ? nd.dueDate : ""; } }] : []) }),
+          { k: "make", label: "Make", group: v => v["Make"] },
+          { k: "miles", label: "Mileage", value: v => { const lm = lastMiles(v); return lm ? lm.miles : ""; }, dir: "desc" }].concat(see("service") ? [{ k: "due", label: "Next service due", value: v => { const nd = nextDue(v["Vehicle ID"]); return nd && nd.dueDate ? nd.dueDate : ""; } }] : []) }),
         add ? add.replace('class="btn"', 'class="link-btn"').replace(ICONS.plus, "+ ") : "") +
       fuHtml +
       (gone.length ? section("Sold", '<div class="card list">' + gone.map(vRow).join("") + '</div>') : "") +
