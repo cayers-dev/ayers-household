@@ -72,7 +72,7 @@ function inventoryDef_() {
             fields: [
                { name: "Item ID", label: "Item", type: "ref", ref: "items", required: true },
                { name: "Date", type: "date", required: true },
-               { name: "Type", type: "choice", options: ["Repair", "Maintenance", "Warranty claim", "Upgrade", "Inspection"], required: true, default: "Repair" },
+               { name: "Type", type: "choice", options: ["Repair", "Maintenance", "Warranty claim", "Upgrade", "Inspection"], addTo: "Repair Type", required: true, default: "Repair" },
                { name: "Provider ID", label: "Done by", type: "ref", ref: "providers" },
                { name: "Cost", type: "money" },
                { name: "Covered", label: "Covered by warranty", type: "bool" },
@@ -90,7 +90,7 @@ function inventoryDef_() {
                { name: "Notes", type: "text" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "items",
-            listAreas: { "Provider Type": "repairs" },
+            listAreas: { "Provider Type": "repairs", "Repair Type": "repairs" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },

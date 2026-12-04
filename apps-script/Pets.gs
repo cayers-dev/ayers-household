@@ -98,7 +98,7 @@ function petsDef_() {
             unique: ["Treatment"], title: r => r["Treatment"],
             fields: [
                { name: "Treatment", type: "text", required: true },
-               { name: "Kind", type: "choice", options: ["Preventive", "Vaccine", "Grooming", "Other"], required: true, default: "Preventive" },
+               { name: "Kind", type: "choice", options: ["Preventive", "Vaccine", "Grooming", "Other"], addTo: "Treatment Kind", required: true, default: "Preventive" },
                { name: "Default Every", type: "number", hint: "Suggested interval for new schedules" },
                { name: "Default Unit", type: "choice", options: PETS_UNITS }
             ] },
@@ -145,7 +145,7 @@ function petsDef_() {
                { name: "Notes", type: "longtext" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "pets",
-            listAreas: { "Visit Reason": "visits", "Med Frequency": "care" },
+            listAreas: { "Visit Reason": "visits", "Med Frequency": "care", "Treatment Kind": "care" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },

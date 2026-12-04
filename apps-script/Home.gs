@@ -105,7 +105,7 @@ function homeDef_() {
                { name: "Invoice ID", label: "Invoice", type: "ref", ref: "invoices", required: true },
                { name: "Date", type: "date", required: true },
                { name: "Amount", type: "money", required: true },
-               { name: "Kind", type: "choice", options: ["Deposit", "Progress", "Final", "Other"], required: true, default: "Progress" },
+               { name: "Kind", type: "choice", options: ["Deposit", "Progress", "Final", "Other"], addTo: "Payment Kind", required: true, default: "Progress" },
                { name: "Paid From", type: "text" },
                { name: "Confirmation", label: "Confirmation #", type: "text", asText: true },
                { name: "Notes", type: "text" }

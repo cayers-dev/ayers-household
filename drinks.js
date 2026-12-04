@@ -219,7 +219,8 @@
     const used = ty => rows("drinks").filter(d => d["Type"] === ty).length;
     const types = typeList.slice().sort((a, b) => used(b) - used(a) || typeList.indexOf(a) - typeList.indexOf(b));
     const chips = types.map((ty, i) => '<button type="button" class="drk-chip" data-ty="' + esc(ty) + '"' + (i >= 4 ? " hidden" : "") + '>' + esc(ty) + '</button>').join("") +
-      (types.length > 4 ? '<button type="button" class="drk-chip more" data-ty-more>More…</button>' : "");
+      (types.length > 4 ? '<button type="button" class="drk-chip more" data-ty-more>More…</button>' : "") +
+      (M.addNew(ctx, { list: "Type" }).opt ? '<button type="button" class="drk-chip more" data-ty-new>＋ New type</button>' : "");
     const head = locked ? '<div class="drk-locked"><b>' + esc(locked["Name"]) + '</b>' + (sub(locked) ? '<span>' + esc(sub(locked)) + '</span>' : "") + '</div>' :
       '<div class="field drk-namefield"><label for="drk_name">Drink <span class="req">*</span></label>' +
       '<input type="text" id="drk_name" autocomplete="off" maxlength="120" placeholder="Margarita, Hazy IPA, rosé…" aria-autocomplete="list">' +
@@ -295,6 +296,16 @@
           }
           const c = e.target.closest("[data-ty]");
           if (c) { type = type === c.dataset.ty ? "" : c.dataset.ty; form.querySelectorAll("[data-ty]").forEach(b => b.classList.toggle("on", b.dataset.ty === type)); }
+          if (e.target.closest("[data-ty-new]")) {
+            const btn = e.target.closest("[data-ty-new]");
+            M.addListValue(ctx, "drinks", "Type", "", typeList).then(val => {
+              if (!val) return;
+              let chip = [...form.querySelectorAll("[data-ty]")].find(b => b.dataset.ty === val);
+              if (!chip) { btn.insertAdjacentHTML("beforebegin", '<button type="button" class="drk-chip" data-ty="' + esc(val) + '">' + esc(val) + '</button>'); chip = btn.previousElementSibling; }
+              chip.hidden = false; type = val;
+              form.querySelectorAll("[data-ty]").forEach(b => b.classList.toggle("on", b.dataset.ty === type));
+            });
+          }
           if (e.target.closest("[data-ty-more]")) { form.querySelectorAll("[data-ty]").forEach(b => { b.hidden = false; }); e.target.closest("[data-ty-more]").remove(); }
         });
         const sel = $("#drk_loc", form), np = $("#drk_newplace", form);

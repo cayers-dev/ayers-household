@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "63";
+  const APP_VERSION = "64";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1165,7 +1165,9 @@
         const g = o.parentNode && o.parentNode.tagName === "OPTGROUP" ? o.parentNode.label : null;
         if (g !== lastGroup) { if (g) html += '<div class="ss-group">' + esc(g) + '</div>'; lastGroup = g; }
         items.push(o);
-        html += '<div class="ss-opt' + (o.selected && o.value !== "" ? " on" : "") + (special ? " special" : "") + '" role="option" data-i="' + (items.length - 1) + '">' + esc(o.value === "" ? "(none)" : textOf(o)) + '</div>';
+        // "+ Add new…" shows what you typed: "+ Add “Brake fluid”".
+        const shown = o.value === "" ? "(none)" : o.value === "__new__" && q ? "＋ Add “" + String(input.value).trim() + "”" : textOf(o);
+        html += '<div class="ss-opt' + (o.selected && o.value !== "" ? " on" : "") + (special ? " special" : "") + '" role="option" data-i="' + (items.length - 1) + '">' + esc(shown) + '</div>';
       });
       list.innerHTML = html || '<div class="ss-none">No matches</div>';
       active = -1;
@@ -1174,6 +1176,7 @@
     const closeList = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); show(); };
     const pick = o => {
       if (!o) return;
+      if (o.value === "__new__") sel.dataset.addText = String(input.value || "").trim();
       if (sel.value !== o.value) { sel.value = o.value; sel.dispatchEvent(new Event("input", { bubbles: true })); sel.dispatchEvent(new Event("change", { bubbles: true })); }
       list.hidden = true; input.setAttribute("aria-expanded", "false"); show();
     };
@@ -1188,7 +1191,7 @@
     input.addEventListener("keydown", e => {
       if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(""); mark(active + 1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); mark(active - 1); }
-      else if (e.key === "Enter") { if (!list.hidden) { e.preventDefault(); const real = items.filter(o => !/^__/.test(o.value) && o.value !== ""); pick(items[active] || (input.value.trim() ? real[0] : null) || null); if (list.hidden === false) closeList(); } }
+      else if (e.key === "Enter") { if (!list.hidden) { e.preventDefault(); const real = items.filter(o => !/^__/.test(o.value) && o.value !== ""); pick(items[active] || (input.value.trim() ? real[0] || items.find(o => o.value === "__new__") : null) || null); if (list.hidden === false) closeList(); } }
       else if (e.key === "Escape") { if (!list.hidden) { e.preventDefault(); e.stopPropagation(); closeList(); } }
       else if (e.key === "Tab") closeList();
     });

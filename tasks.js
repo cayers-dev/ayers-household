@@ -311,9 +311,10 @@
     if (!r) return { title: "Task", back: true, html: '<div class="card"><div class="empty">That task isn’t on your list any more.</div></div>' };
     const done = isDone(r), st = steps(r), tick = canTick(r), editable = M.tableCan(ctx, "tasks", "edit", r);
     const statuses = listVals("Status").slice().sort((a, b) => (Number(a["Sort"]) || 99) - (Number(b["Sort"]) || 99) || String(a["Value"]).localeCompare(String(b["Value"])));
-    const statusCtl = editable ? '<select class="tk-status" data-tk="status" data-id="' + esc(id) + '" aria-label="Status">' +
+    const addSt = editable ? M.addNew(ctx, { list: "Status" }) : { attrs: "", opt: "" };
+    const statusCtl = editable ? '<select class="tk-status" data-tk="status" data-id="' + esc(id) + '" aria-label="Status"' + addSt.attrs + '>' +
       (statuses.some(s => s["Value"] === r["Status"]) ? "" : '<option>' + esc(r["Status"]) + '</option>') +
-      statuses.map(s => '<option' + (s["Value"] === r["Status"] ? " selected" : "") + '>' + esc(s["Value"]) + '</option>').join("") + '</select>' : '<span class="pill">' + esc(r["Status"]) + '</span>';
+      statuses.map(s => '<option' + (s["Value"] === r["Status"] ? " selected" : "") + '>' + esc(s["Value"]) + '</option>').join("") + addSt.opt + '</select>' : '<span class="pill">' + esc(r["Status"]) + '</span>';
     const kv = [["Assigned to", r["Assigned To"] ? M.userName(ctx, r["Assigned To"]) : "Household (anyone)"], ["Due", dueText(r)], ["Priority", r["Priority"]], ["Category", r["Category"]],
       ["Repeats", repeatText(r)], ["Google Tasks", r["Google Task ID"] ? "In " + M.userName(ctx, r["Google Owner"]).split(" ")[0] + "'s Google Tasks" : r["Send to Google"] === true && (D().google || {}).configured ? "Waiting to be sent (connect Google Tasks)" : ""],
       ["Added by", M.userName(ctx, r["Added By"])], ["From", r["Source"]], ["Completed", done && r["Completed At"] ? M.fmtDayTime(r["Completed At"]) + (r["Completed By"] ? " by " + M.userName(ctx, r["Completed By"]) : "") : ""]]

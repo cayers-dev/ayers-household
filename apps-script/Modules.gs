@@ -193,6 +193,14 @@ function modListValues_(def, listName) {
       .sort((a, b) => (a.sort - b.sort) || String(a.value).localeCompare(String(b.value)));
 }
 
+// A fixed choice field with addTo: its built-in choices plus any added to that dropdown list
+// by an editor or admin (e.g. a new Job Type).
+function modChoiceOptions_(def, f) {
+   const out = (f.options || []).slice();
+   if (f.addTo) modListValues_(def, f.addTo).filter(v => v.active).forEach(v => { if (!out.some(o => o.toLowerCase() === String(v.value).toLowerCase())) out.push(v.value); });
+   return out;
+}
+
 // Form layout for the app: each table's fields with labels and list choices.
 function modSchema_(def) {
    const out = {};
@@ -200,7 +208,8 @@ function modSchema_(def) {
       const t = def.tables[k];
       out[k] = {
          label: t.label, id: t.id, kind: t.kind, area: t.area, adminOnly: !!t.adminOnly, prefix: t.prefix, listAreas: t.listAreas || null, addNew: !!t.addNew,
-         fields: t.fields.map(f => Object.assign({}, f, f.list ? { options: modListValues_(def, f.list).filter(v => v.active).map(v => v.value) } : {}))
+         fields: t.fields.map(f => Object.assign({}, f, f.list ? { options: modListValues_(def, f.list).filter(v => v.active).map(v => v.value) } :
+            f.addTo ? { options: modChoiceOptions_(def, f) } : {}))
       };
    });
    return out;
@@ -276,8 +285,9 @@ function modClean_(def, t, raw, user, before) {
          if (!tm || +tm[1] > 23 || +tm[2] > 59) throw coreError_("INVALID", (f.label || f.name) + " must be a time like 14:30.");
          v = String(+tm[1]).padStart(2, "0") + ":" + tm[2];
       } else if (v !== "" && f.type === "choice") {
-         const match = (f.options || []).find(o => o.toLowerCase() === String(v).toLowerCase());
-         if (!match) throw coreError_("INVALID", (f.label || f.name) + " must be one of: " + (f.options || []).join(", ") + ".");
+         const opts = f.addTo ? modChoiceOptions_(def, f) : (f.options || []);
+         const match = opts.find(o => o.toLowerCase() === String(v).toLowerCase()) || (same ? v : null);
+         if (!match) throw coreError_("INVALID", (f.label || f.name) + " must be one of: " + opts.join(", ") + ".");
          v = match;
       } else if (v !== "" && f.type === "list" && !same) {
          const match = modListValues_(def, f.list).find(x => x.active && x.value.toLowerCase() === String(v).toLowerCase());
@@ -451,7 +461,7 @@ function modUseCount_(def, tableKey, id, row) {
       const t = def.tables[k];
       t.fields.forEach(f => {
          if (f.type === "ref" && f.ref === tableKey) n += modRows_(def, k, true).filter(r => r[f.name] === id).length;
-         if (tableKey === "lists" && f.type === "list" && f.list === row["List"]) n += modRows_(def, k, true).filter(r => r[f.name] === row["Value"]).length;
+         if (tableKey === "lists" && ((f.type === "list" && f.list === row["List"]) || (f.addTo && f.addTo === row["List"]))) n += modRows_(def, k, true).filter(r => r[f.name] === row["Value"]).length;
       });
    });
    if (def.extraUses) n += def.extraUses(tableKey, id, row);

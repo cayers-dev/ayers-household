@@ -261,6 +261,7 @@
     const opt = (vals, v) => '<option value=""></option>' + (v && vals.indexOf(v) === -1 ? '<option selected>' + esc(v) + '</option>' : "") + vals.map(x => '<option' + (x === v ? " selected" : "") + '>' + esc(x) + '</option>').join("");
     const users = D().users || [];
     const who = l["Assigned To"] || assigned || "";
+    const addCat = M.addNew(ctx, { list: "Expense Category" }), addRat = M.addNew(ctx, { list: "Rationale" });
     if (kind !== "Item") return '<div class="wk-line wk-line-x" data-line data-kind="' + esc(kind) + '" data-id="' + esc(l["Line ID"] || "") + '">' +
       '<div class="wk-lx-l">' + esc(kind) + '</div><div class="money-wrap suffix-wrap"><span class="prefix">$</span><input type="number" step="0.01" inputmode="decimal" data-l="Price" value="' + esc(l["Price"] === undefined ? "" : l["Price"]) + '" aria-label="' + esc(kind) + '"></div>' +
       '<button type="button" class="icon-btn" data-wk-rm aria-label="Remove">' + ICONS.close + '</button></div>';
@@ -269,8 +270,8 @@
       '<input type="number" class="wk-l-qty" data-l="Quantity" step="any" inputmode="decimal" placeholder="Qty" value="' + esc(l["Quantity"] === undefined ? "" : l["Quantity"]) + '" aria-label="Quantity">' +
       '<div class="wk-l-price money-wrap suffix-wrap"><span class="prefix">$</span><input type="number" step="0.01" inputmode="decimal" data-l="Price" placeholder="Price" value="' + esc(l["Price"] === undefined ? "" : l["Price"]) + '" aria-label="Price each"></div>' +
       '<button type="button" class="icon-btn wk-l-rm" data-wk-rm aria-label="Remove line">' + ICONS.close + '</button>' +
-      '<select data-l="Category" class="wk-l-cat" aria-label="Category">' + opt(listVals("Expense Category"), l["Category"] || "").replace('<option value=""></option>', '<option value="">Category</option>') + '</select>' +
-      '<select data-l="Rationale" class="wk-l-rat" aria-label="Rationale">' + opt(listVals("Rationale"), l["Rationale"] || "").replace('<option value=""></option>', '<option value="">Rationale (optional)</option>') + '</select>' +
+      '<select data-l="Category" class="wk-l-cat" aria-label="Category"' + addCat.attrs + '>' + opt(listVals("Expense Category"), l["Category"] || "").replace('<option value=""></option>', '<option value="">Category</option>') + addCat.opt + '</select>' +
+      '<select data-l="Rationale" class="wk-l-rat" aria-label="Rationale"' + addRat.attrs + '>' + opt(listVals("Rationale"), l["Rationale"] || "").replace('<option value=""></option>', '<option value="">Rationale (optional)</option>') + addRat.opt + '</select>' +
       '<select data-l="Assigned To" class="wk-l-who" aria-label="Assigned to">' + users.map(u => '<option value="' + esc(u.id) + '"' + (u.id === who ? " selected" : "") + '>' + esc(u.name) + '</option>').join("") + '</select>' +
       '<label class="check wk-l-inv"><input type="checkbox" data-l="Add To Inventory"' + (l["Add To Inventory"] === true ? " checked" : "") + '> Inventory</label></div>';
   }
@@ -524,8 +525,10 @@
     return { title: "Job applications", back: true, html: html };
   }
 
+  // "+ Add new…" on status dropdowns (editors and admins).
+  const addSt = () => M.addNew(ctx, { list: "Application Status" });
   function jobRow(j, edit) {
-    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(j["Job ID"]) + '" aria-label="Status of ' + esc(j["Job Title"]) + '">' + listVals("Application Status").map(s => '<option' + (s === j["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + '</select>' : statusPill(j["Status"]);
+    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(j["Job ID"]) + '" aria-label="Status of ' + esc(j["Job Title"]) + '"' + addSt().attrs + '>' + listVals("Application Status").map(s => '<option' + (s === j["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + addSt().opt + '</select>' : statusPill(j["Status"]);
     const jl = rows("comms").filter(c => c["Job ID"] === j["Job ID"]), logs = jl.length;
     const openFu = jl.filter(c => c["Follow Up Date"] && c["Follow Up Done"] !== true).length;
     return '<div class="list-item wk-job' + (inactive(j["Status"]) ? " dim" : "") + '"><a class="body" href="#/work/job/' + encodeURIComponent(j["Job ID"]) + '"><div class="title">' + esc(j["Job Title"]) + '</div>' +
@@ -560,7 +563,7 @@
     const edit = can("applications", "edit", a);
     const log = rows("comms").filter(x => x["Job ID"] === id).sort((x, y) => String(y["When"]).localeCompare(String(x["When"])));
     const fus = followUps(a).filter(f => f.job === id);
-    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(id) + '" aria-label="Status">' + listVals("Application Status").map(x => '<option' + (x === j["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>' : statusPill(j["Status"]);
+    const sel = edit && can("jobs", "edit", j) ? '<select class="wk-status" data-wk-status="jobs" data-id="' + esc(id) + '" aria-label="Status"' + addSt().attrs + '>' + listVals("Application Status").map(x => '<option' + (x === j["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + addSt().opt + '</select>' : statusPill(j["Status"]);
     const html = '<div class="card hero"><h2>' + esc(j["Job Title"]) + '</h2><a class="wk-company" href="#/work/app/' + encodeURIComponent(a["Application ID"]) + '">' + IC.building + esc(companyName(a["Company ID"])) + '</a>' +
       '<div class="meta">' + esc([j["Job ID"], jobDate(j) ? "Applied " + day(jobDate(j)) : "", D().seesAll.applications ? uname(a["Person"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
       '<div class="actions">' + sel + (can("comms", "add") && edit ? '<button class="btn primary" data-wk="add-com" data-id="' + esc(id) + '">' + ICONS.plus + 'Log</button>' : "") +
@@ -718,18 +721,19 @@
   function jobCardHtml(n, v) {
     v = v || {};
     const opt = (list, cur) => '<option value=""></option>' + list.map(x => '<option' + (x === cur ? " selected" : "") + '>' + esc(x) + '</option>').join("");
-    const types = ["Full-time", "Part-time", "Contract", "Temporary"];
+    const types = ((ctx.schema("jobs").fields.find(f => f.name === "Job Type") || {}).options) || ["Full-time", "Part-time", "Contract", "Temporary"];
+    const addType = M.addNew(ctx, { list: "Job Type" });
     return '<div class="wk-jobcard" data-jobcard><div class="wk-jobhead"><b>Job ' + n + '</b><button type="button" class="icon-btn wk-jobx" data-job-remove aria-label="Remove this job">' + ICONS.close + '</button></div>' +
       '<div class="field"><input type="text" data-j="Job Title" list="wk_titles" maxlength="120" placeholder="Job title" aria-label="Job title"' + (can("lists", "add", null, { "List": "Job Title" }) ? ' data-sg-add="job titles"' : "") + ' value="' + esc(v["Job Title"] || "") + '"></div>' +
       '<div class="wk-two"><div class="field"><label>Date applied</label><input type="date" data-j="Date Applied" max="' + esc(today()) + '" value="' + esc(v["Date Applied"] || today()) + '"></div>' +
-      '<div class="field"><label>Status</label><select data-j="Status">' + listVals("Application Status").map(x => '<option' + (x === (v["Status"] || "Submitted") ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select></div></div>' +
+      '<div class="field"><label>Status</label><select data-j="Status"' + addSt().attrs + '>' + listVals("Application Status").map(x => '<option' + (x === (v["Status"] || "Submitted") ? " selected" : "") + '>' + esc(x) + '</option>').join("") + addSt().opt + '</select></div></div>' +
       '<details class="wk-jobmore"><summary>Applied through, posting #, link, pay…</summary>' +
       '<div class="wk-two"><div class="field"><label>Applied through</label><select data-j="Applied Through">' + opt(listVals("Applied Through"), v["Applied Through"] || "") +
         (can("lists", "add", null, { "List": "Applied Through" }) ? '<option value="__newthrough__">＋ Add new…</option>' : "") + '</select>' +
         '<input type="text" data-j-new="Applied Through" maxlength="60" placeholder="New site or way" aria-label="New applied through" hidden></div>' +
       '<div class="field"><label>Reference #</label><input type="text" data-j="Reference Number" maxlength="60"></div></div>' +
       '<div class="wk-two"><div class="field"><label>Posting / job #</label><input type="text" data-j="Posting Number" maxlength="60"></div>' +
-      '<div class="field"><label>Job type</label><select data-j="Job Type">' + opt(types, "") + '</select></div></div>' +
+      '<div class="field"><label>Job type</label><select data-j="Job Type"' + addType.attrs + '>' + opt(types, v["Job Type"] || "") + addType.opt + '</select></div></div>' +
       '<div class="field"><label>Link to posting</label><input type="url" data-j="Link" placeholder="https://"></div>' +
       '<div class="wk-two"><div class="field"><label>Location</label><input type="text" data-j="Location" maxlength="80"></div>' +
       '<div class="field"><label>Pay</label><input type="text" data-j="Pay" maxlength="60" placeholder="$18/hr"></div></div>' +

@@ -224,13 +224,14 @@
     const opt = (list, cur) => '<option value=""></option>' + listValues(list).map(l => l["Value"]).sort((a, b) => a.localeCompare(b))
       .map(v => '<option' + (v === cur ? " selected" : "") + '>' + esc(v) + '</option>').join("");
     let rows = 5;
+    const addStore = M.addNew(ctx, { list: "Store" }), addCat = M.addNew(ctx, { list: "Category" });
     C.openSheet({
       title: "Add several items",
       body: '<div class="sh-grid"><div class="sh-grid-head"><span>Item</span><span>Qty</span><label class="sh-grid-u" title="Tick every row"><input type="checkbox" data-sh-allurgent aria-label="Mark every row urgent"> Urgent</label></div><div class="sh-grid-rows">' +
           [0, 1, 2, 3, 4].map(gridRow).join("") + '</div>' +
           '<button type="button" class="link-btn sh-grid-more">+ Another row</button></div>' +
-        '<div class="field"><label for="f_store">Store</label><select id="f_store" name="store">' + opt("Store", storeFilter()) + '</select></div>' +
-        '<div class="field"><label for="f_cat">Category</label><select id="f_cat" name="category">' + opt("Category", "") + '</select></div>' +
+        '<div class="field"><label for="f_store">Store</label><select id="f_store" name="store"' + addStore.attrs + '>' + opt("Store", storeFilter()) + addStore.opt + '</select></div>' +
+        '<div class="field"><label for="f_cat">Category</label><select id="f_cat" name="category"' + addCat.attrs + '>' + opt("Category", "") + addCat.opt + '</select></div>' +
         '<p class="hint">Blank rows are ignored. Items already on the list are skipped.</p>',
       submitLabel: "Add",
       onReady: form => {

@@ -141,6 +141,9 @@
   // ------------------------------------------------------------------
   function lineRow(l, i) {
     const kind = l["Kind"] || "Service";
+    // Editors and admins can add a category or action right from the line (an action takes the line's category).
+    const addCat = M.addNew(ctx, { list: "Service Category" });
+    const addAct = M.addNew(ctx, { ref: "actions", prefill: { "Category": 'select[data-l="Category"]' } });
     const cats = listVals("Service Category");
     const acts = rows("actions").filter(a => a["Active"] !== false && (!l["Category"] || a["Category"] === l["Category"]) || a["Action ID"] === l["Action ID"])
       .sort((a, b) => a["Action"].localeCompare(b["Action"]));
@@ -151,8 +154,8 @@
         '<button type="button" class="icon-btn vh-line-x" data-vl="remove" aria-label="Remove ' + esc(kind) + ' line">' + ICONS.close + '</button></div>';
     }
     return '<div class="vh-line" data-i="' + i + '" data-kind="Service"' + (l["Line ID"] ? ' data-id="' + esc(l["Line ID"]) + '"' : "") + '>' +
-      '<div class="vh-line-top"><select data-l="Category" aria-label="Category"><option value="">Category</option>' + cats.map(c => '<option' + (c === l["Category"] ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>' +
-      '<select data-l="Action ID" aria-label="Action"><option value="">Action</option>' + acts.map(a => '<option value="' + esc(a["Action ID"]) + '"' + (a["Action ID"] === l["Action ID"] ? " selected" : "") + '>' + esc(l["Category"] ? a["Action"] : a["Category"] + " › " + a["Action"]) + '</option>').join("") + '</select>' +
+      '<div class="vh-line-top"><select data-l="Category" aria-label="Category"' + addCat.attrs + '><option value="">Category</option>' + cats.map(c => '<option' + (c === l["Category"] ? " selected" : "") + '>' + esc(c) + '</option>').join("") + addCat.opt + '</select>' +
+      '<select data-l="Action ID" aria-label="Action"' + addAct.attrs + '><option value="">Action</option>' + acts.map(a => '<option value="' + esc(a["Action ID"]) + '"' + (a["Action ID"] === l["Action ID"] ? " selected" : "") + '>' + esc(l["Category"] ? a["Action"] : a["Category"] + " › " + a["Action"]) + '</option>').join("") + addAct.opt + '</select>' +
       '<button type="button" class="icon-btn vh-line-x" data-vl="remove" aria-label="Remove line">' + ICONS.close + '</button></div>' +
       '<div class="vh-line-mid"><input type="text" data-l="Description" placeholder="Details (optional)" value="' + esc(l["Description"] || "") + '" aria-label="Details">' +
       '<div class="suffix-wrap money-wrap"><span class="prefix">$</span><input type="number" step="0.01" inputmode="decimal" data-l="Cost" value="' + esc(l["Cost"] === undefined ? "" : l["Cost"]) + '" aria-label="Cost"></div></div>' +
@@ -600,7 +603,8 @@
     const steps = claimSteps(), main = steps.filter(x => CLOSED.indexOf(x) === -1 || x === "Closed"), at = main.indexOf(c["Status"]);
     const stepper = '<div class="vc-steps">' + main.map((x, i) => '<span class="vc-step' + (i < at ? " done" : i === at ? " on" : "") + '">' + esc(x) + '</span>').join("") +
       (main.indexOf(c["Status"]) === -1 ? '<span class="vc-step on side">' + esc(c["Status"]) + '</span>' : "") + '</div>';
-    const statusSel = edit ? '<select class="wk-status" data-vh-status="' + esc(id) + '" aria-label="Step">' + steps.map(x => '<option' + (x === c["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>' : '<span class="pill">' + esc(c["Status"]) + '</span>';
+    const addStep = edit ? M.addNew(ctx, { list: "Claim Status" }) : { attrs: "", opt: "" };
+    const statusSel = edit ? '<select class="wk-status" data-vh-status="' + esc(id) + '" aria-label="Step"' + addStep.attrs + '>' + steps.map(x => '<option' + (x === c["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + addStep.opt + '</select>' : '<span class="pill">' + esc(c["Status"]) + '</span>';
     const pol = byId("policies", c["Policy ID"]), carrier = pol ? byId("places", pol["Carrier"]) : null;
     const f = n => M.shownValue(ctx, ctx.schema("claims").fields.find(x => x.name === n), c[n]);
     const ph = n => c[n] ? M.phoneLink(c[n]) : "";

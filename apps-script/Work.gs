@@ -151,7 +151,7 @@ function workDef_() {
                { name: "Posting Number", label: "Posting / job number", type: "text" },
                { name: "Link", label: "Link to posting", type: "url" },
                { name: "Location", type: "text" },
-               { name: "Job Type", type: "choice", options: ["Full-time", "Part-time", "Contract", "Temporary"] },
+               { name: "Job Type", type: "choice", options: ["Full-time", "Part-time", "Contract", "Temporary"], addTo: "Job Type" },
                { name: "Pay", label: "Pay / salary range", type: "text" },
                { name: "Closing Date", type: "date" },
                { name: "Resume Version", type: "text" },
@@ -174,7 +174,7 @@ function workDef_() {
                { name: "Files", label: "Images / files", type: "file" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "receipts",
-            listAreas: { "Job Title": "applications", "Industry": "applications", "Applied Through": "applications", "Application Status": "applications", "Communication Type": "applications" },
+            listAreas: { "Job Type": "applications", "Job Title": "applications", "Industry": "applications", "Applied Through": "applications", "Application Status": "applications", "Communication Type": "applications" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },

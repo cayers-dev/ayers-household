@@ -66,6 +66,7 @@
   // Fields
   // ------------------------------------------------------------------
   const NEW = "__new__";
+  const CTXS = {};   // module key -> its screen context, for adding dropdown values from anywhere
   // Choices for a link (ref) field: active, not deleted, plus the current value.
   function refChoices(ctx, f, current) {
     const rt = ctx.schema(f.ref);
@@ -78,11 +79,43 @@
     if (current && opts.indexOf(current) === -1) opts.unshift(current);
     return opts.map(o => ({ value: o, label: o }));
   }
+  // Where a new choice for this field goes: a dropdown list ({ list }) or a table such as Places ({ ref }).
+  // A fixed choice field with addTo also takes values added to that list (e.g. Job Type).
+  function addSpec(f) {
+    if (f.type === "ref") return { ref: f.ref };
+    if (f.type === "list") return { list: f.list };
+    if (f.type === "choice" && f.addTo) return { list: f.addTo };
+    return null;
+  }
   // Can this person add a new choice to the field's list from inside a form?
-  function canAddChoice(ctx, f) {
-    if (f.type === "ref") return (ctx.schema(f.ref).kind === "list" || ctx.schema(f.ref).addNew === true) && tableCan(ctx, f.ref, "add");
-    if (f.type === "list") return tableCan(ctx, "lists", "add", null, { "List": f.list });
-    return false;
+  function canAddChoice(ctx, f) { const sp = addSpec(f); return !!sp && canAddTo(ctx, sp); }
+  // Dropdown lists: editors and admins (the server checks too). Tables: list-type ones (Places,
+  // Actions…) and ones marked addNew, for people who may add to them.
+  function canAddTo(ctx, spec) {
+    CTXS[ctx.key] = ctx;
+    if (spec.list) return !!ctx.schema("lists") && tableCan(ctx, "lists", "add", null, { "List": spec.list });
+    const rt = ctx.schema(spec.ref);
+    return !!rt && (rt.kind === "list" || rt.addNew === true) && tableCan(ctx, spec.ref, "add");
+  }
+  // For dropdowns a module builds itself (line items, quick pickers):
+  //   const a = M.addNew(ctx, { list: "Service Category" });  '<select' + a.attrs + '>' + options + a.opt + '</select>'
+  // spec: { list } or { ref, prefill: { Field: 'css selector of the box to copy it from' } }; mod: another module's list.
+  function addNew(ctx, spec) {
+    const ok = spec.mod && spec.mod !== ctx.key ? canAddCross(spec.mod, spec.area) : canAddTo(ctx, spec);
+    if (!ok) return { attrs: "", opt: "" };
+    return {
+      attrs: ' data-add-mod="' + esc(spec.mod || ctx.key) + '"' + (spec.list ? ' data-add-list="' + esc(spec.list) + '"' : ' data-add-ref="' + esc(spec.ref) + '"') +
+        (spec.prefill ? " data-add-prefill='" + esc(JSON.stringify(spec.prefill)) + "'" : ""),
+      opt: '<option value="' + NEW + '">＋ Add new…</option>'
+    };
+  }
+  // Another module's list (e.g. Travel Hockey's expense categories from Financial): editors and admins.
+  function canAddCross(modKey, area) {
+    if (C.isAdmin()) return true;
+    const m = (C.state.modules || []).find(x => x.key === modKey);
+    if (!m) return false;
+    const a = area && (m.areas || []).find(x => x.key === area);
+    return (a ? a.role : m.role) === "Editor";
   }
 
   // A value as text, for read-only forms.
@@ -131,10 +164,11 @@
     switch (f.type) {
       case "ref": case "list": {
         const choices = f.type === "ref" ? refChoices(ctx, f, v) : listChoices(ctx, f, v);
-        input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + ' data-field="' + esc(f.name) + '" data-prev="' + esc(v) + '">' +
+        const a = addNew(ctx, addSpec(f));
+        input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + ' data-field="' + esc(f.name) + '" data-prev="' + esc(v) + '"' + a.attrs + '>' +
           '<option value="">' + (f.required ? "Choose…" : "") + '</option>' +
           choices.map(c => '<option value="' + esc(c.value) + '"' + (String(c.value) === String(v) ? " selected" : "") + '>' + esc(c.label) + '</option>').join("") +
-          (canAddChoice(ctx, f) ? '<option value="' + NEW + '">＋ Add new…</option>' : "") + '</select>';
+          a.opt + '</select>';
         break;
       }
       case "users": {
@@ -150,10 +184,14 @@
           users.map(u => '<option value="' + esc(u.id) + '"' + (u.id === v ? " selected" : "") + '>' + esc(u.name) + '</option>').join("") + '</select>';
         break;
       }
-      case "choice":
-        input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + '>' + (f.required ? "" : '<option value=""></option>') +
-          (f.options || []).map(o => '<option value="' + esc(o) + '"' + (String(o) === String(v || f.default || "") ? " selected" : "") + '>' + esc(o) + '</option>').join("") + '</select>';
+      case "choice": {
+        const a = f.addTo ? addNew(ctx, addSpec(f)) : { attrs: "", opt: "" };
+        const cur = String(v || f.default || ""), opts = (f.options || []).slice();
+        if (cur && opts.indexOf(cur) === -1) opts.unshift(cur);
+        input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + a.attrs + '>' + (f.required ? "" : '<option value=""></option>') +
+          opts.map(o => '<option value="' + esc(o) + '"' + (String(o) === cur ? " selected" : "") + '>' + esc(o) + '</option>').join("") + a.opt + '</select>';
         break;
+      }
       case "money":
         input = '<div class="suffix-wrap money-wrap"><span class="prefix">$</span><input type="number" step="0.01" inputmode="decimal" id="' + id + '" name="' + esc(f.name) + '" value="' + esc(v) + '"' + req + '></div>';
         break;
@@ -190,27 +228,94 @@
     return '<div class="field">' + lab + input + hint + '</div>';
   }
 
-  // "+ Add new…" in a dropdown: opens that list's form on top; the new choice is picked when saved.
-  function wireAddNew(ctx, table, form) {
-    $$("select[data-field]", form).forEach(sel => {
-      sel.addEventListener("change", () => {
-        if (sel.value !== NEW) { sel.dataset.prev = sel.value; return; }
-        const f = ctx.schema(table).fields.find(x => x.name === sel.dataset.field);
-        const prev = sel.dataset.prev || "";
-        sel.value = prev;
-        const onCreated = async newId => {
-          await ctx.reload();
-          const f2 = ctx.schema(table).fields.find(x => x.name === f.name);
-          const fresh = document.createElement("div");
-          fresh.innerHTML = fieldHtml(ctx, table, f2, f.type === "ref" ? newId : newId, {});
-          const newSel = $("select", fresh);
-          sel.innerHTML = newSel.innerHTML;
-          sel.value = newId; sel.dataset.prev = newId;
-          sel.dispatchEvent(new Event("input", { bubbles: true }));
-        };
-        if (f.type === "ref") recordForm(ctx, f.ref, "", { onCreated: onCreated });
-        else recordForm(ctx, "lists", "", { prefill: { "List": f.list }, lockList: true, onCreated: (id, values) => onCreated(values["Value"]) });
+  // "+ Add new…" in any dropdown (forms, line items, quick pickers), handled here for the whole app.
+  // A new dropdown-list value: a small box to type it. A new row in a table (a Places entry, a
+  // service Action…): that table's form on top. Either way the new choice is picked once saved.
+  // When typed into a searchable dropdown first, that text is filled in.
+  function wireAddNew() { /* nothing to do: handled for every form below (kept for older callers) */ }
+  const firstValue = sel => { const d = [...sel.options].find(o => o.defaultSelected); return d ? d.value : ""; };
+  ["input", "change"].forEach(type => document.addEventListener(type, e => {
+    const sel = e.target;
+    if (!(sel instanceof HTMLSelectElement)) return;
+    if (sel.value !== NEW) { if (type === "change") sel.dataset.prev = sel.value; return; }
+    if (!sel.dataset.addList && !sel.dataset.addRef) return;
+    e.stopImmediatePropagation();   // the form's own handlers never see "__new__"
+    if (type !== "change") return;
+    const prev = sel.dataset.prev !== undefined ? sel.dataset.prev : firstValue(sel);
+    sel.value = [...sel.options].some(o => o.value === prev) ? prev : "";
+    const text = sel.dataset.addText || ""; delete sel.dataset.addText;
+    startAdd(sel, text);
+  }, true));
+
+  function pickAdded(sel, value, label) {
+    let o = [...sel.options].find(x => x.value === value);
+    if (!o) {
+      o = new Option(label || value, value);
+      const nw = [...sel.options].find(x => x.value === NEW);
+      (nw ? nw.parentNode : sel).insertBefore(o, nw || null);
+    }
+    sel.value = value; sel.dataset.prev = value;
+    sel.dispatchEvent(new Event("input", { bubbles: true }));
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Asks for a new value for a dropdown list and saves it. Resolves to the value (or "" if cancelled).
+  // have: values already offered (picking one of those just selects it).
+  function addListValue(ctx, mod, list, text, have) {
+    mod = mod || (ctx && ctx.key);
+    return new Promise(resolve => {
+      let result = "";
+      C.openSheet({
+        title: "Add to " + list, submitLabel: "Add",
+        body: '<div class="field"><label for="add_new_value">New choice</label><input type="text" id="add_new_value" name="value" maxlength="100" required autocomplete="off" value="' + esc(text || "") + '"></div>' +
+          '<p class="hint">It’s added to the ' + esc(list) + ' list for everyone.</p>',
+        onReady: form => { const i = $("#add_new_value", form); setTimeout(() => { i.focus(); i.select(); }, 50); },
+        onClose: () => resolve(result),
+        onSubmit: async v => {
+          const value = String(v.value || "").trim();
+          if (!value) throw new Error("Type the new choice.");
+          const same = (have || []).find(x => String(x).toLowerCase() === value.toLowerCase());
+          if (same) { result = same; return true; }
+          const values = { "List": list, "Value": value };
+          if (ctx && ctx.key === mod) await ctx.save("modAdd", { table: "lists", values: values }, "Added to " + list);
+          else { await C.api("modAdd", { module: mod, table: "lists", values: values }); toast("Added to " + list); }
+          result = value;
+          return true;
+        }
       });
+    });
+  }
+
+  function startAdd(sel, text) {
+    const mod = sel.dataset.addMod;
+    const ctx = CTXS[mod] || (HH_MOD.current && HH_MOD.current.key === mod ? HH_MOD.current : null);
+    const list = sel.dataset.addList;
+    if (list) {
+      const have = [...sel.options].filter(o => o.value !== NEW && o.value !== "").map(o => o.value);
+      addListValue(ctx, mod, list, text, have).then(v => { if (v) pickAdded(sel, v); });
+      return;
+    }
+    if (!ctx) { toast("Open that module to add one there.", true); return; }
+    const table = sel.dataset.addRef, rt = ctx.schema(table);
+    const prefill = {};
+    try {
+      const want = JSON.parse(sel.dataset.addPrefill || "null") || {};
+      const scope = sel.closest("[data-add-scope]") || sel.closest(".vh-line") || sel.closest("form") || document;
+      Object.keys(want).forEach(k => { const el = scope.querySelector(want[k]); if (el && el.value && el.value !== NEW) prefill[k] = el.value; });
+    } catch (e) { /* no prefill */ }
+    if (text) {
+      // The typed text goes in the table's main name box (its first required text field).
+      const nameField = rt.fields.find(f => f.required && (!f.type || f.type === "text") && !(f.name in prefill));
+      if (nameField) prefill[nameField.name] = text;
+    }
+    recordForm(ctx, table, "", {
+      prefill: prefill,
+      onCreated: async newId => {
+        // The save already brought back the module's fresh data.
+        if (!ctx.rows(table).some(x => x[rt.id] === newId)) await ctx.reload();
+        const r = ctx.rows(table).find(x => x[rt.id] === newId);
+        pickAdded(sel, newId, r ? ctx.refLabel(table, r) : newId);
+      }
     });
   }
 
@@ -666,6 +771,6 @@
     userName: userName, userLabel: userLabel, phone: phone, phoneLink: phoneLink,
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
-    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, shownValue: shownValue
+    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
   };
 })();

@@ -774,10 +774,12 @@
     if (!e || !H) return;
     const it = byId("bills", e["Bill ID"]) || {};
     const d = e["Paid Date"] || e["Due Date"];
+    // Editors and admins of Travel Hockey expenses can add a category here.
+    const addHc = M.addNew(ctx, { list: "Expense Category", mod: "hockey", area: "expenses" });
     const seasons = H.seasons.slice().sort((a, b) => ((b.start <= d && d <= b.end) - (a.start <= d && d <= a.end)) || String(b.start).localeCompare(String(a.start)));
     const body = '<p class="confirm-msg">' + esc(it["Name"] + " · " + money(e["Amount"]) + " · " + day(d)) + '</p>' +
       '<div class="field"><label for="fh_season">Season <span class="req">*</span></label><select id="fh_season" name="seasonId" required>' + seasons.map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>').join("") + '</select></div>' +
-      '<div class="field"><label for="fh_cat">Category <span class="req">*</span></label><select id="fh_cat" name="category" required><option value="">Choose…</option>' + H.categories.map(c => '<option>' + esc(c) + '</option>').join("") + '</select></div>' +
+      '<div class="field"><label for="fh_cat">Category <span class="req">*</span></label><select id="fh_cat" name="category" required' + addHc.attrs + '><option value="">Choose…</option>' + H.categories.map(c => '<option>' + esc(c) + '</option>').join("") + addHc.opt + '</select></div>' +
       '<div class="field"><label for="fh_item">Item</label><input type="text" id="fh_item" name="item" value="' + esc(it["Name"] || "") + '"></div>' +
       '<div class="field"><label class="check"><input type="checkbox" name="nonBillable"> Non-billable (not part of what the player earns back)</label></div>' +
       '<div class="field"><label for="fh_notes">Notes</label><input type="text" id="fh_notes" name="notes"></div>';

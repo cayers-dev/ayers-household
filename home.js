@@ -211,8 +211,9 @@
     if (!p) return { title: "Project", back: true, html: '<div class="card"><div class="empty">That project isn’t here any more.</div></div>' };
     const edit = can("projects", "edit", p), m = projectMoney(id), c = contact(p["Contact ID"]);
     const statuses = listVals("Project Status");
-    const statusSel = edit ? '<select class="wk-status" data-hm-status="' + esc(id) + '" aria-label="Status">' + (statuses.indexOf(p["Status"]) === -1 ? '<option selected>' + esc(p["Status"]) + '</option>' : "") +
-      statuses.map(s => '<option' + (s === p["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + '</select>' : '<span class="pill">' + esc(p["Status"]) + '</span>';
+    const addSt = edit ? M.addNew(ctx, { list: "Project Status" }) : { attrs: "", opt: "" };
+    const statusSel = edit ? '<select class="wk-status" data-hm-status="' + esc(id) + '" aria-label="Status"' + addSt.attrs + '>' + (statuses.indexOf(p["Status"]) === -1 ? '<option selected>' + esc(p["Status"]) + '</option>' : "") +
+      statuses.map(s => '<option' + (s === p["Status"] ? " selected" : "") + '>' + esc(s) + '</option>').join("") + addSt.opt + '</select>' : '<span class="pill">' + esc(p["Status"]) + '</span>';
     const over = p["Budget"] !== "" && m.actual > Number(p["Budget"]) + 0.005;
     const head = '<div class="card hero"><h2>' + esc(p["Name"]) + '</h2><div class="meta">' + esc([p["Project ID"], p["Room"], p["Start Date"] ? day(p["Start Date"]) + (p["End Date"] ? " – " + day(p["End Date"]) : "") : ""].filter(Boolean).join(" · ")) + '</div>' +
       '<div class="actions">' + statusSel + (edit ? '<button class="btn" data-mod-edit="projects" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>';

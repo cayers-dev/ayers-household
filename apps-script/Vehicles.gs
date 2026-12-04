@@ -256,7 +256,7 @@ function vehiclesDef_() {
             title: r => r["Name"],
             fields: [
                { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "Role", type: "choice", options: ["Other driver", "Vehicle owner", "Passenger", "Witness", "Other"], required: true, default: "Other driver" },
+               { name: "Role", type: "choice", options: ["Other driver", "Vehicle owner", "Passenger", "Witness", "Other"], addTo: "Claim Party Role", required: true, default: "Other driver" },
                { name: "Name", type: "text", required: true },
                { name: "Phone", type: "phone" },
                { name: "Email", type: "text" },
@@ -275,7 +275,7 @@ function vehiclesDef_() {
                { name: "Kind", type: "choice", options: ["Cost", "Payment received"], required: true, default: "Cost" },
                { name: "Category", type: "list", list: "Claim Money", required: true },
                { name: "Amount", type: "money", required: true },
-               { name: "Who", label: "Paid to / received from", type: "choice", options: ["Our insurer", "Their insurer", "Other party", "Body shop", "Rental company", "Tow company", "Other"] },
+               { name: "Who", label: "Paid to / received from", type: "choice", options: ["Our insurer", "Their insurer", "Other party", "Body shop", "Rental company", "Tow company", "Other"], addTo: "Claim Money From" },
                { name: "Reimbursable", label: "We should be paid back", type: "bool", hint: "Costs only: counts toward what's still owed to us" },
                { name: "Notes", type: "text" }
             ] },
@@ -301,7 +301,7 @@ function vehiclesDef_() {
                { name: "Notes", type: "text" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "vehicles",
-            listAreas: { "Service Category": "service", "Part": "service", "Claim Status": "claims", "Claim Checklist": "claims", "Claim Money": "claims", "Claim Document Type": "claims", "Claim Contact Type": "claims" },
+            listAreas: { "Service Category": "service", "Part": "service", "Claim Status": "claims", "Claim Checklist": "claims", "Claim Money": "claims", "Claim Document Type": "claims", "Claim Contact Type": "claims", "Claim Party Role": "claims", "Claim Money From": "claims" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },

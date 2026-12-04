@@ -152,7 +152,7 @@ function financialDef_() {
             unique: ["Name"], title: r => r["Name"],
             fields: [
                { name: "Name", type: "text", required: true, hint: "e.g. Capital One" },
-               { name: "Type", type: "choice", options: ["Bank", "Credit Union", "Card Issuer", "Lender", "Investment", "Other"], required: true, default: "Bank" },
+               { name: "Type", type: "choice", options: ["Bank", "Credit Union", "Card Issuer", "Lender", "Investment", "Other"], addTo: "Institution Type", required: true, default: "Bank" },
                { name: "Website", type: "url" },
                { name: "Phone", type: "phone" },
                { name: "Notes", type: "longtext", hint: "No logins or passwords" }
@@ -184,7 +184,7 @@ function financialDef_() {
                { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
                { name: "Cardholder", type: "user", required: true },
                { name: "Last 4", label: "Card – last 4 digits", type: "text", required: true, digits: 4, inputmode: "numeric" },
-               { name: "Network", type: "choice", options: ["Visa", "Mastercard", "Amex", "Discover", "Other"] },
+               { name: "Network", type: "choice", options: ["Visa", "Mastercard", "Amex", "Discover", "Other"], addTo: "Card Network" },
                { name: "Card Type", type: "choice", options: ["Credit", "Debit"], required: true, default: "Credit" },
                { name: "Status", type: "choice", options: ["Active", "Closed"], required: true, default: "Active" },
                { name: "Notes", type: "text" }
@@ -225,6 +225,7 @@ function financialDef_() {
                { name: "Sort", type: "number" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "bills",
+            listAreas: { "Institution Type": "accounts", "Card Network": "accounts" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },
