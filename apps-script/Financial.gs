@@ -1281,7 +1281,7 @@ function financialSetup() {
    const hm = coreHeaderMap_(core).map;
    if (!String(row["Spreadsheet ID"] || "").trim()) core.getRange(row._row, hm["spreadsheet id"]).setValue(FIN_SPREADSHEET_ID);
    if (String(row["Status"] || "").trim() !== "Active") core.getRange(row._row, hm["status"]).setValue("Active");
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {};
    const def = financialDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
@@ -1311,18 +1311,18 @@ function financialSetup() {
       coreAppendRow_(areas, { "Module Key": "financial", "Area Key": FIN_LOOKUP_AREA, "Area Name": "Number lookup", "Sort": 70, "Description": "Look up a card or account number: shows the institution, person and last 4. Off unless switched on here; admins always have it." });
       out.push("Area added: Number lookup");
    }
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
    // Tasks: a Financial category for bill reminders.
    if (finTasksOn_()) {
       const td = tasksDef_();
       if (!modListValues_(td, "Category").some(v => v.value === "Financial")) { modBulkInsert_(td, "lists", [{ "List": "Category", "Value": "Financial", "Sort": "" }], owner); out.push("Tasks category added: Financial"); }
    }
    // Brittany: Editor on all of Financial (answer of 11/24), unless a Financial role is already set for her.
-   CORE_PERMS = null; CORE_GRID = {};
+   CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
    if (!coreGetPerms_().some(p => p.userId === "USR-2" && p.module === "financial" && !p.area) && coreGetUsers_(true).some(u => u.id === "USR-2")) {
       coreAppendRow_(coreSheet_(CORE_CONFIG.tabs.perms), { "User ID": "USR-2", "Module Key": "financial", "Area Key": "", "Role": "Editor" });
       coreLog_(owner, "core", "Permissions", "Brittany Ayers", "Financial", "Role: Editor", true);
-      CORE_PERMS = null; CORE_GRID = {};
+      CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
       out.push("Brittany set to Editor");
    }
    const perms = coreGetPerms_().filter(p => p.module === "financial").map(p => p.userId + (p.area ? "/" + p.area : "") + "=" + p.role);

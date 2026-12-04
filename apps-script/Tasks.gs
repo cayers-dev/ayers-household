@@ -357,7 +357,7 @@ function tasksSetup() {
    const hm = coreHeaderMap_(core).map;
    if (!String(row["Spreadsheet ID"] || "").trim()) core.getRange(row._row, hm["spreadsheet id"]).setValue(TASKS_SPREADSHEET_ID);
    if (String(row["Status"] || "").trim() !== "Active") core.getRange(row._row, hm["status"]).setValue("Active");
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {};
    const def = tasksDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);

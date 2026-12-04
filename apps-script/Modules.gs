@@ -65,6 +65,12 @@ function modSs_(moduleKey) {
    return (MOD_SS[moduleKey] = SpreadsheetApp.openById(m.spreadsheetId));
 }
 
+// The module's spreadsheet ID, from the (cached) Modules tab — no need to open it.
+function modSsId_(moduleKey) {
+   const m = coreModules_().find(x => x.key === moduleKey);
+   return m && m.spreadsheetId ? m.spreadsheetId : "";
+}
+
 function modSheet_(def, t) {
    const sheet = modSs_(def.key).getSheetByName(t.tab);
    if (!sheet) throw coreError_("SETUP", "The " + t.tab + " tab is missing. Run " + def.key + "Setup() in the script editor.");
@@ -84,10 +90,14 @@ function modRows_(def, tableKey, includeDeleted) {
    const ck = def.key + "/" + tableKey;
    if (!MOD_ROWS[ck]) {
       const t = modTableDef_(def, tableKey);
-      const sheet = modSheet_(def, t);
-      const values = coreGrid_(sheet).values;
+      MOD_READ[def.key] = true;
+      // Read by name in one batch (without opening the spreadsheet); the usual way if that fails.
+      const ssId = modSsId_(def.key);
+      let g = ssId && CORE_GRID[ssId + "|" + t.tab];
+      if (!g && ssId) { modPrefetch_(def); g = CORE_GRID[ssId + "|" + t.tab]; }
+      const values = (g || coreGrid_(modSheet_(def, t))).values;
       const headers = (values[0] || []).map(h => String(h).trim());
-      const tz = coreSs_().getSpreadsheetTimeZone();
+      const tz = coreTz_();
       const types = {};
       t.fields.forEach(f => types[f.name] = f.type);
       ["Active", "Deleted"].forEach(n => types[n] = "bool");
@@ -151,7 +161,7 @@ function fixPhoneNumbers() {
                changed++; return [d];
             });
             rng.setValues(fixed);
-            delete CORE_GRID[coreGridKey_(sheet)];
+            coreGridDirty_(sheet);
             n += changed;
          });
       });
@@ -451,7 +461,7 @@ function modUseCount_(def, tableKey, id, row) {
 function modRemoveRow_(def, tableKey, row) {
    const t = def.tables[tableKey];
    modSheet_(def, t).deleteRow(row._row);
-   delete CORE_GRID[coreGridKey_(modSheet_(def, t))];
+   coreGridDirty_(modSheet_(def, t));
    modForget_(def, tableKey);
 }
 
@@ -537,7 +547,7 @@ function modReply_(req, user, fn) {
 }
 
 // Reads every tab of a module's spreadsheet in one request (see coreBatchRead_).
-function modPrefetch_(def) {
+function modDateCols_(def) {
    const dateCols = {};
    Object.keys(def.tables).forEach(k => {
       const t = def.tables[k], cols = {};
@@ -545,24 +555,68 @@ function modPrefetch_(def) {
       ["Added At", "Updated At", "Deleted At"].forEach(n => cols[n] = "datetime");
       dateCols[t.tab] = cols;
    });
-   coreBatchRead_(modSs_(def.key), Object.keys(def.tables).map(k => def.tables[k].tab), dateCols);
+   return dateCols;
+}
+let MOD_READ = {};   // modules read in this request (see coreLearnReads_)
+// Reads several modules' spreadsheets at the same time.
+function modPrefetchMany_(keys) {
+   const defs = modDefs_();
+   coreBatchReadMany_(keys.filter(k => defs[k] && modSsId_(k)).map(k => {
+      const d = defs[k];
+      return { id: modSsId_(k), names: Object.keys(d.tables).map(x => d.tables[x].tab), dateCols: modDateCols_(d) };
+   }));
+}
+function modPrefetch_(def) {
+   MOD_READ[def.key] = true;
+   const dateCols = modDateCols_(def);
+   const tabs = Object.keys(def.tables).map(k => def.tables[k].tab), id = modSsId_(def.key);
+   if (id && coreBatchReadById_(id, tabs, dateCols)) return;
+   coreBatchRead_(modSs_(def.key), tabs, dateCols);
 }
 
 // Due Soon items and Home tile summaries from every module that's set up.
 // A module that fails here never breaks Home.
-function modHomeData_(user, days, visibleModules) {
+// Speed: each module's part is cached per person for 15 minutes and redone as soon as anything
+// writes to that module's spreadsheet (its "generation" changes), Core settings or permissions
+// change, or the day changes. fresh (the Refresh button) works everything out again.
+const MOD_HOME_TTL = 900;
+function modHomeData_(user, days, visibleModules, fresh) {
    const out = { dueSoon: [], summaries: {}, tasks: [] };
    const defs = modDefs_();
-   visibleModules.forEach(m => {
-      const def = defs[m.key];
-      if (!def || !def.home || !m.spreadsheetId || m.status !== "Active") return;
-      try {
-         const r = def.home(user, days) || {};
-         (r.dueSoon || []).forEach(d => out.dueSoon.push(Object.assign({ module: m.name }, d)));
-         (r.tasks || []).forEach(t => out.tasks.push(t));
-         if (r.summary) out.summaries[m.key] = r.summary;
-      } catch (e) { console.warn(m.key + " home data failed: " + e); }
+   const live = visibleModules.filter(m => { const d = defs[m.key]; return d && d.home && m.spreadsheetId && m.status === "Active"; });
+   const today = Utilities.formatDate(new Date(), coreTz_(), "yyyy-MM-dd");
+   const keyOf = m => "home_" + m.key + "_" + user.id + "_" + days;
+   const cache = CacheService.getScriptCache();
+   let got = {};
+   try { got = cache.getAll(["gen_all"].concat(live.map(m => "gen_" + m.spreadsheetId), live.map(keyOf))) || {}; } catch (e) { got = {}; }
+   const genAll = got["gen_all"] || "0", put = {}, hit = {}, stamps = {};
+   live.forEach(m => {
+      stamps[m.key] = today + "|" + genAll + "|" + (got["gen_" + m.spreadsheetId] || "0");
+      if (!fresh && got[keyOf(m)]) {
+         try { const c = JSON.parse(got[keyOf(m)]); if (c.s === stamps[m.key]) hit[m.key] = c.r; } catch (e) { /* redo it */ }
+      }
    });
+   // Modules not in the cache: read all their spreadsheets at the same time first.
+   const miss = live.filter(m => !hit[m.key]);
+   if (miss.length > 1) {
+      try { coreBatchReadMany_(miss.map(m => { const d = defs[m.key]; return { id: m.spreadsheetId, names: Object.keys(d.tables).map(k => d.tables[k].tab), dateCols: modDateCols_(d) }; })); }
+      catch (e) { console.warn("Home prefetch failed: " + e); }
+   }
+   live.forEach(m => {
+      const stamp = stamps[m.key];
+      let r = hit[m.key] || null;
+      if (!r) {
+         try {
+            r = defs[m.key].home(user, days) || {};
+            const text = JSON.stringify({ s: stamp, r: r });
+            if (text.length < 90000) put[keyOf(m)] = text;
+         } catch (e) { console.warn(m.key + " home data failed: " + e); return; }
+      }
+      (r.dueSoon || []).forEach(d => out.dueSoon.push(Object.assign({ module: m.name }, d)));
+      (r.tasks || []).forEach(t => out.tasks.push(t));
+      if (r.summary) out.summaries[m.key] = r.summary;
+   });
+   if (Object.keys(put).length) { try { cache.putAll(put, MOD_HOME_TTL); } catch (e) { /* ignore */ } }
    out.dueSoon.sort((a, b) => String(a.sortKey || a.when).localeCompare(String(b.sortKey || b.when)));
    return out;
 }
@@ -589,7 +643,7 @@ function modBuildTabs_(def) {
             sheet.getRange(1, c).setValue(h).setFontWeight("bold").setBackground("#d9d9d9");
             have[c - 1] = h;
          });
-         delete CORE_GRID[coreGridKey_(sheet)];
+         coreGridDirty_(sheet);
       }
       const col = name => have.indexOf(name) + 1;
       t.fields.forEach(f => {
@@ -610,7 +664,7 @@ function modBuildTabs_(def) {
    Object.keys(def.tables).forEach((k, i) => { ss.setActiveSheet(ss.getSheetByName(def.tables[k].tab)); ss.moveActiveSheet(i + 1); });
    const blank = ss.getSheetByName("Sheet1");
    if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
 }
 
 function modCheckbox_() { return SpreadsheetApp.newDataValidation().requireCheckbox().build(); }
@@ -637,7 +691,7 @@ function modTidyTabs_(def) {
       });
       out.push(t.tab + ": " + (used - 1) + " rows" + (lastRow > used ? " (cleared " + (lastRow - used) + " empty rows)" : ""));
    });
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    return out;
 }
 
@@ -662,7 +716,7 @@ function modBulkInsert_(def, tableKey, rows, user) {
    const need = start + lines.length - 1;
    if (need > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows());
    sheet.getRange(start, 1, lines.length, headers.length).setValues(lines);
-   delete CORE_GRID[coreGridKey_(sheet)];
+   coreGridDirty_(sheet);
    modForget_(def, tableKey);
    return ids;
 }
@@ -683,7 +737,7 @@ function modSeed_(def, tableKey, rows, user) {
       return headers.map(h => rec[h] === undefined ? "" : rec[h]);
    });
    if (lines.length) sheet.getRange(2, 1, lines.length, headers.length).setValues(lines);
-   delete CORE_GRID[coreGridKey_(sheet)];
+   coreGridDirty_(sheet);
    modForget_(def, tableKey);
    return lines.length;
 }

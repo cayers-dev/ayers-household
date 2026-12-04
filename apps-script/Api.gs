@@ -75,10 +75,15 @@ function doPost(e) {
    try {
       const req = JSON.parse((e && e.postData && e.postData.contents) || "{}");
       if (req.action === "ping") return coreJson_({ ok: true, app: CORE_CONFIG.appName });
-      corePrefetch_();   // Permissions, Modules, Areas, Settings in one read (Speed below)
+      CORE_IN_REQUEST = true;
+      const readsKey = coreReadsKey_(req);
+      const reads = corePrefetch_(readsKey);   // Permissions, Modules, Areas, Settings (cached; Speed below)
       user = req.session ? coreVerifySession_(req.session) : coreVerifyUser_(req.idToken);
+      if (reads.length) { try { modPrefetchMany_(reads); } catch (e) { /* each read happens later as usual */ } }
       const result = coreRoute_(req, user);
       coreFlushLog_();
+      coreBumpTouched_();
+      coreLearnReads_(readsKey, reads);
       return coreJson_(Object.assign({ ok: true }, result, { session: coreIssueSession_(user), perm: corePermStamp_(user) }));
    } catch (err) {
       const out = { ok: false, code: err.apiCode || "ERROR", message: err.apiCode ? err.message : "Something went wrong: " + err.message };
@@ -89,10 +94,21 @@ function doPost(e) {
    }
 }
 
+// Spreadsheets written in this request get a new "generation", so Home data cached for them is
+// worked out again next time (see modHomeData_).
+function coreBumpTouched_() {
+   const ids = Object.keys(CORE_TOUCHED);
+   if (!ids.length) return;
+   const o = {}, now = String(Date.now());
+   ids.forEach(id => o["gen_" + id] = now);
+   try { CacheService.getScriptCache().putAll(o, 21600); } catch (e) { /* ignore */ }
+   CORE_TOUCHED = {};
+}
+
 // Sends each request to the function for its action. Writes run inside coreWrite_ (one at a time).
 function coreRoute_(req, user) {
    switch (req.action) {
-      case "bootstrap":        return coreBootstrap_(user);
+      case "bootstrap":        return coreBootstrap_(user, req.fresh);
       case "whoami":           return {};   // just the permissions fingerprint (added to every reply)
       case "setMyDueSoon":     return coreWrite_(() => coreSetMyDueSoon_(req, user));
       // Admin
@@ -255,7 +271,7 @@ function corePermsFor_(userId) {
 // ============================================================
 
 // Everything the app needs on load. Admins also get users, every permission row and the settings.
-function coreBootstrap_(user) {
+function coreBootstrap_(user, fresh) {
    const settings = coreGetSettings_();
    const defaultDays = Number(settings["Due Soon Days (default)"]) || 30;
    const areas = coreAreas_();
@@ -277,7 +293,7 @@ function coreBootstrap_(user) {
       tasks: []        // filled in by the Tasks module
    };
    // Due Soon items and Home tile summaries from each built module.
-   const extra = modHomeData_(user, out.user.dueSoonDays, modules);
+   const extra = modHomeData_(user, out.user.dueSoonDays, modules, fresh);
    out.dueSoon = extra.dueSoon;
    out.tasks = extra.tasks;
    out.modules.forEach(m => { if (extra.summaries[m.key]) m.summary = extra.summaries[m.key]; });
@@ -388,8 +404,9 @@ function coreWrite_(fn) {
    lock.waitLock(20000);
    try {
       const result = fn();
+      coreBumpTouched_();
       coreFlushLog_();
-      SpreadsheetApp.flush();
+      SpreadsheetApp.flush(); CORE_PENDING = false;
       return result;
    } finally {
       coreFlushLog_();
@@ -487,7 +504,7 @@ function coreSavePermissions_(req, user) {
    // Rewrite: delete this person's rows (bottom up so row numbers stay right), then append the new set.
    const sheet = coreSheet_(CORE_CONFIG.tabs.perms);
    before.map(p => p.row).sort((a, b) => b - a).forEach(r => sheet.deleteRow(r));
-   CORE_PERMS = null; CORE_GRID = {};
+   CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
    wanted.forEach(p => coreAppendRow_(sheet, { "User ID": target.id, "Module Key": p.module, "Area Key": p.area, "Role": p.role }));
    CORE_PERMS = null;
    coreLog_(user, "", "Edit", "Permissions", target.id + " " + target.name, notes.join("; "));
@@ -534,7 +551,7 @@ function coreSetSettingValue_(name, value) {
    const row = coreTable_(CORE_CONFIG.tabs.settings).rows.find(r => String(r["Setting"]).trim() === name);
    if (row) sheet.getRange(row._row, coreHeaderMap_(sheet).map["value"]).setValue(value);
    else coreAppendRow_(sheet, { "Setting": name, "Value": value });
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
 }
 
 
@@ -568,11 +585,12 @@ function coreFlushLog_() {
    const rows = CORE_LOG_QUEUE.splice(0, CORE_LOG_QUEUE.length);
    try {
       const log = coreSheet_(CORE_CONFIG.tabs.log);
-      const start = coreLastDataRow_(log) + 1;
+      // The log only ever grows at the bottom, so its last row is enough (no need to read it all).
+      const start = Math.max(1, log.getLastRow()) + 1;
       const need = start + rows.length - 1;
       if (need > log.getMaxRows()) log.insertRowsAfter(log.getMaxRows(), need - log.getMaxRows());
       log.getRange(start, 1, rows.length, 8).setValues(rows);
-      delete CORE_GRID[coreGridKey_(log)];
+      coreGridDirty_(log);
    } catch (e) {
       console.warn("Change Log write failed: " + e);   // never fail a save over the log
    }
@@ -582,7 +600,7 @@ function coreFlushLog_() {
 function coreReadChangeLog_(req, user) {
    coreRequireAdmin_(user);
    const limit = Math.max(1, Math.min(1000, Number(req.limit) || 200));
-   const tz = coreSs_().getSpreadsheetTimeZone();
+   const tz = coreTz_();
    let rows = coreTable_(CORE_CONFIG.tabs.log).rows.filter(r => r["Timestamp"] !== "");
    if (req.module) rows = rows.filter(r => String(r["Module"]) === req.module);
    const total = rows.length;
@@ -610,7 +628,21 @@ function coreSheet_(name) {
 
 // One read per tab per request: { values } (row 1 = headers).
 let CORE_GRID = {};
-function coreGridKey_(sheet) { return sheet.getParent().getId() + ":" + sheet.getSheetId(); }
+// Keyed by spreadsheet ID and tab name, so a tab read in one batch (by name, without opening
+// the spreadsheet) and the same tab opened later share one copy.
+function coreGridKey_(sheet) { return sheet.getParent().getId() + "|" + sheet.getName(); }
+// After writing to a tab: its copy is dropped, the Core cache is cleared when it's a Core tab,
+// and a module's spreadsheet is marked changed (so cached Home data for it is redone).
+let CORE_TOUCHED = {}, CORE_PENDING = false, CORE_IN_REQUEST = false, CORE_HEAD = {};
+function coreGridDirty_(sheet) {
+   const ssId = sheet.getParent().getId(), name = sheet.getName();
+   CORE_PENDING = true;   // the next Sheets API read flushes first, so it sees this write
+   const g = CORE_GRID[ssId + "|" + name];
+   if (g && g.values && g.values[0]) CORE_HEAD[ssId + "|" + name] = g.values[0];   // row writes keep the headers
+   delete CORE_GRID[ssId + "|" + name];
+   if (ssId === coreSsId_()) { if (coreCachedTabs_().indexOf(name) !== -1) coreCacheClear_(); }
+   else { CORE_TOUCHED[ssId] = true; if (!CORE_IN_REQUEST) coreBumpTouched_(); }
+}
 function coreGrid_(sheet) {
    const id = coreGridKey_(sheet);
    if (!CORE_GRID[id]) CORE_GRID[id] = { values: sheet.getDataRange().getValues() };
@@ -619,7 +651,8 @@ function coreGrid_(sheet) {
 
 // A tab as objects keyed by header, each with _row (sheet row number).
 function coreTable_(name) {
-   const values = coreGrid_(coreSheet_(name)).values;
+   const cached = CORE_GRID[coreSsId_() + "|" + name];
+   const values = cached ? cached.values : coreGrid_(coreSheet_(name)).values;
    const headers = (values[0] || []).map(h => String(h).trim());
    const rows = [];
    for (let i = 1; i < values.length; i++) {
@@ -632,7 +665,8 @@ function coreTable_(name) {
 
 // Header name (lower case) -> column number.
 function coreHeaderMap_(sheet) {
-   const headers = coreGrid_(sheet).values[0] || [];
+   const key = coreGridKey_(sheet);
+   const headers = (!CORE_GRID[key] && CORE_HEAD[key]) || coreGrid_(sheet).values[0] || [];
    const map = {};
    headers.forEach((h, i) => { const k = String(h).trim().toLowerCase(); if (k && !(k in map)) map[k] = i + 1; });
    return { map: map, lastCol: headers.length };
@@ -668,7 +702,7 @@ function coreAppendRow_(sheet, values, fill) {
       sheet.getRange(row, i + 1, 1, j - i + 1).setValues([line.slice(i, j + 1)]);
       i = j + 1;
    }
-   delete CORE_GRID[coreGridKey_(sheet)];
+   coreGridDirty_(sheet);
    return row;
 }
 
@@ -677,7 +711,8 @@ function coreAppendRow_(sheet, values, fill) {
 // (America/Los_Angeles), whatever the script project's own zone is, so
 // 2026-11-23 is always Nov 23 in every sheet.
 // ------------------------------------------------------------
-function coreTz_() { return coreSs_().getSpreadsheetTimeZone(); }
+let CORE_TZ = null;
+function coreTz_() { return CORE_TZ || (CORE_TZ = coreSs_().getSpreadsheetTimeZone()); }
 // "2026-11-23" -> midnight that day; "2026-11-23T18:30" -> that minute.
 function coreDate_(iso) {
    const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
@@ -701,6 +736,7 @@ function coreBatchRead_(ss, names, dateCols) {
       // Tabs already read in this request (and not written since) aren't read again.
       const sheets = names.map(n => ss.getSheetByName(n)).filter(sh => sh && !CORE_GRID[coreGridKey_(sh)]);
       if (!sheets.length) return true;
+      if (CORE_PENDING) { SpreadsheetApp.flush(); CORE_PENDING = false; }
       const res = Sheets.Spreadsheets.Values.batchGet(ss.getId(), {
          ranges: sheets.map(sh => "'" + sh.getName().replace(/'/g, "''") + "'"),
          valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "SERIAL_NUMBER"
@@ -738,15 +774,129 @@ function coreSerialToIso_(serial, type) {
 }
 
 // The Core tabs every request needs, in one read.
-function corePrefetch_() {
-   const T = CORE_CONFIG.tabs;
-   coreBatchRead_(coreSs_(), [T.perms, T.modules, T.areas, T.settings], {});
+// Core tabs every request needs (Permissions, Modules, Areas, Settings) come from a 5-minute
+// cache; when it's cold they're read in one batch and cached. A write to one of them clears it.
+const CORE_CACHE_KEY = "core_tabs_v2", CORE_CACHE_TTL = 300;
+let CORE_SS_ID = null;
+function coreCachedTabs_() { const T = CORE_CONFIG.tabs; return [T.perms, T.modules, T.areas, T.settings]; }
+function coreSsId_() { return CORE_SS_ID || (CORE_SS_ID = coreSs_().getId()); }
+// Clears the Core cache and marks every module changed (setup and admin runs use this).
+function coreCacheClear_() {
+   CORE_HEAD = {};
+   try { const c = CacheService.getScriptCache(); c.remove(CORE_CACHE_KEY); c.put("gen_all", String(Date.now()), 21600); } catch (e) { /* ignore */ }
+}
+// readsKey (optional): also returns the module list cached under it (see coreLearnReads_).
+function corePrefetch_(readsKey) {
+   const names = coreCachedTabs_();
+   const cache = CacheService.getScriptCache();
+   let reads = [];
+   try {
+      const got = cache.getAll(readsKey ? [CORE_CACHE_KEY, readsKey] : [CORE_CACHE_KEY]) || {};
+      if (got[readsKey]) reads = String(got[readsKey]).split(",").filter(Boolean);
+      const hit = got[CORE_CACHE_KEY];
+      if (hit) {
+         const c = JSON.parse(hit);
+         if (c && c.id && names.every(n => c.tabs && c.tabs[n])) {
+            CORE_SS_ID = c.id; CORE_TZ = c.tz || null;
+            names.forEach(n => { CORE_GRID[c.id + "|" + n] = { values: c.tabs[n] }; });
+            return reads;
+         }
+      }
+   } catch (e) { /* read the tabs */ }
+   const ss = coreSs_();
+   if (!coreBatchRead_(ss, names, {})) return reads;
+   const id = coreSsId_(), tabs = {};
+   names.forEach(n => { const g = CORE_GRID[id + "|" + n]; if (g) tabs[n] = g.values; });
+   try { cache.put(CORE_CACHE_KEY, JSON.stringify({ id: id, tz: coreTz_(), tabs: tabs }), CORE_CACHE_TTL); } catch (e) { /* too big: read each time */ }
+   return reads;
+}
+
+// Speed: many actions read several modules (Financial's load reads Vehicles, Hockey, Work, Home
+// and Inventory too). Each action remembers which modules it read last time; next time they're
+// all read at once at the start instead of one after another.
+function coreReadsKey_(req) {
+   if (!req || !req.action || req.action === "bootstrap" || req.action === "ping") return "";
+   return "reads_" + req.action + (req.module ? "|" + req.module : "");
+}
+function coreLearnReads_(key, before) {
+   if (!key || typeof MOD_READ === "undefined") return;
+   const now = Object.keys(MOD_READ).sort().join(",");
+   if (now === before.slice().sort().join(",")) return;
+   try { CacheService.getScriptCache().put(key, now, 21600); } catch (e) { /* ignore */ }
+}
+
+// Reads tabs by name in one request, without opening the spreadsheet (Sheets API). Tabs already
+// read in this request (and not written since) are skipped. False if it couldn't (e.g. a tab is
+// missing); the caller then reads the usual way.
+function coreBatchReadById_(ssId, names, dateCols) {
+   if (typeof Sheets === "undefined") return false;
+   const want = names.filter(n => !CORE_GRID[ssId + "|" + n]);
+   if (!want.length) return true;
+   try {
+      if (CORE_PENDING) { SpreadsheetApp.flush(); CORE_PENDING = false; }
+      const res = Sheets.Spreadsheets.Values.batchGet(ssId, {
+         ranges: want.map(n => "'" + n.replace(/'/g, "''") + "'"),
+         valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "SERIAL_NUMBER"
+      }).valueRanges || [];
+      want.forEach((n, i) => { CORE_GRID[ssId + "|" + n] = { values: coreGridFromBatch_((res[i] && res[i].values) || [], (dateCols && dateCols[n]) || {}) }; });
+      return true;
+   } catch (e) {
+      console.warn("Batch read by name failed, reading the usual way: " + e);
+      return false;
+   }
+}
+// Several spreadsheets at once: one Sheets API batchGet per spreadsheet, all sent together
+// (UrlFetchApp.fetchAll), so reading 9 modules takes about as long as reading one.
+// jobs: [{ id, names, dateCols }]. Any that fail are read one at a time the usual way.
+function coreBatchReadMany_(jobs) {
+   jobs = jobs.map(j => ({ id: j.id, dateCols: j.dateCols || {}, names: j.names.filter(n => !CORE_GRID[j.id + "|" + n]) }))
+      .filter(j => j.id && j.names.length);
+   if (!jobs.length) return;
+   let res = null;
+   if (jobs.length > 1 && typeof UrlFetchApp !== "undefined" && UrlFetchApp.fetchAll) {
+      try {
+         if (CORE_PENDING) { SpreadsheetApp.flush(); CORE_PENDING = false; }
+         const token = ScriptApp.getOAuthToken();
+         res = UrlFetchApp.fetchAll(jobs.map(j => ({
+            url: "https://sheets.googleapis.com/v4/spreadsheets/" + encodeURIComponent(j.id) + "/values:batchGet?" +
+               j.names.map(n => "ranges=" + encodeURIComponent("'" + n.replace(/'/g, "''") + "'")).join("&") +
+               "&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER",
+            headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true
+         })));
+      } catch (e) { console.warn("Parallel read failed, reading one at a time: " + e); res = null; }
+   }
+   jobs.forEach((j, i) => {
+      const r = res && res[i];
+      if (r && r.getResponseCode() === 200) {
+         try {
+            const vr = JSON.parse(r.getContentText()).valueRanges || [];
+            j.names.forEach((n, k) => { CORE_GRID[j.id + "|" + n] = { values: coreGridFromBatch_((vr[k] && vr[k].values) || [], j.dateCols[n] || {}) }; });
+            return;
+         } catch (e) { /* read it the usual way */ }
+      }
+      coreBatchReadById_(j.id, j.names, j.dateCols);
+   });
+}
+
+function coreGridFromBatch_(raw, dc) {
+   const width = raw.reduce((w, r) => Math.max(w, r.length), 0);
+   const types = {};
+   (raw[0] || []).forEach((h, c) => { if (dc[String(h).trim()]) types[c] = dc[String(h).trim()]; });
+   const values = raw.map((r, y) => {
+      const out = new Array(width).fill("");
+      r.forEach((v, x) => {
+         if (y > 0 && types[x] && typeof v === "number") v = coreSerialToIso_(v, types[x]);
+         out[x] = v === null || v === undefined ? "" : v;
+      });
+      return out;
+   });
+   return values.length ? values : [[]];
 }
 
 // Writes only fields whose value changed; returns "Field: old → new" notes.
 function coreWriteChanges_(sheet, row, before, values) {
    const hm = coreHeaderMap_(sheet);
-   const tz = coreSs_().getSpreadsheetTimeZone();
+   const tz = coreTz_();
    // Dates compare by day, date-times by minute ("2026-11-23", "2026-11-23T18:30").
    const show = v => {
       if (v instanceof Date) {
@@ -773,7 +923,7 @@ function coreWriteChanges_(sheet, row, before, values) {
       sheet.getRange(row, cols[i], 1, j - i + 1).setValues([cols.slice(i, j + 1).map(c => cells[c])]);
       i = j + 1;
    }
-   if (changes.length) delete CORE_GRID[coreGridKey_(sheet)];
+   if (changes.length) coreGridDirty_(sheet);
    return changes;
 }
 
@@ -784,7 +934,7 @@ function coreMaxNumber_(ids) {
 function coreBool_(v) { return v === true || String(v).trim().toUpperCase() === "TRUE"; }
 
 function coreDescribe_(values) {
-   const tz = coreSs_().getSpreadsheetTimeZone();
+   const tz = coreTz_();
    return Object.keys(values).filter(k => values[k] !== "" && values[k] !== undefined)
       .map(k => k + ": " + (values[k] instanceof Date ? Utilities.formatDate(values[k], tz, "yyyy-MM-dd") : values[k])).join("; ");
 }

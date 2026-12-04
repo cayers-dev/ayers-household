@@ -529,20 +529,20 @@ function petsSetup() {
       if (!String(row["Spreadsheet ID"] || "").trim()) mods.getRange(row._row, mh["spreadsheet id"]).setValue(PETS_SPREADSHEET_ID);
       if (String(row["Status"] || "").trim() !== "Active") mods.getRange(row._row, mh["status"]).setValue("Active");
    }
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
    const areas = coreSheet_(CORE_CONFIG.tabs.areas), have = coreTable_(CORE_CONFIG.tabs.areas).rows;
    PETS_SEED.areas.forEach(a => { if (!have.some(r => r["Module Key"] === a[0] && r["Area Key"] === a[1])) { coreAppendRow_(areas, { "Module Key": a[0], "Area Key": a[1], "Area Name": a[2], "Sort": a[3], "Description": a[4] }); out.push("Area added: " + a[2]); } });
-   CORE_GRID = {}; CORE_PERMS = null;
+   CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
    const perms = coreSheet_(CORE_CONFIG.tabs.perms);
    const users = coreGetUsers_(true);
    PETS_SEED.access.forEach(a => {
       if (!users.some(u => u.id === a[0]) || coreGetPerms_().some(p => p.userId === a[0] && p.module === "pets" && !p.area)) return;
       coreAppendRow_(perms, { "User ID": a[0], "Module Key": "pets", "Area Key": "", "Role": a[1] });
       coreLog_(owner, "core", "Permissions", (users.find(u => u.id === a[0]) || {}).name || a[0], "Pets", "Role: " + a[1], true);
-      CORE_PERMS = null; CORE_GRID = {};
+      CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
       out.push(a[0] + " " + a[1]);
    });
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
    const def = petsDef_();
    modBuildTabs_(def);
    const lists = [];

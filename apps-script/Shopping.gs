@@ -211,7 +211,7 @@ function shoppingSetup() {
    const hm = coreHeaderMap_(core).map;
    if (!String(row["Spreadsheet ID"] || "").trim()) core.getRange(row._row, hm["spreadsheet id"]).setValue(SHOPPING_SPREADSHEET_ID);
    if (String(row["Status"] || "").trim() !== "Active") core.getRange(row._row, hm["status"]).setValue("Active");
-   CORE_GRID = {}; MOD_SS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {};
    const def = shoppingDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.admin) || { id: "USR-1" };
@@ -231,7 +231,7 @@ function shoppingSetup() {
 // One-time update to the answers of 11/23 (safe to run again): adds the Unit dropdown values
 // and gives Jasper (USR-3) Data Entry on the Shopping List.
 function shoppingUpgrade() {
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    const def = shoppingDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);

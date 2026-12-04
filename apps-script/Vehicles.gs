@@ -999,7 +999,7 @@ function vehiclesSetup() {
    const hm = coreHeaderMap_(core).map;
    if (!String(row["Spreadsheet ID"] || "").trim()) core.getRange(row._row, hm["spreadsheet id"]).setValue(VEHICLES_SPREADSHEET_ID);
    if (String(row["Status"] || "").trim() !== "Active") core.getRange(row._row, hm["status"]).setValue("Active");
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {};
    const def = vehiclesDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
@@ -1047,7 +1047,7 @@ function vehiclesSetup() {
 // One-time update to the answers of 11/24 (safe to run again): Parts tab and its Part dropdown,
 // and separate wiper size columns (driver, passenger, rear). The old Wiper Sizes column was never used.
 function vehiclesUpgrade() {
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {};
    const def = vehiclesDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
@@ -1074,10 +1074,10 @@ function vehiclesUpgrade() {
    const areas = coreSheet_(CORE_CONFIG.tabs.areas);
    if (!coreTable_(CORE_CONFIG.tabs.areas).rows.some(r => r["Module Key"] === "vehicles" && r["Area Key"] === "claims")) {
       coreAppendRow_(areas, { "Module Key": "vehicles", "Area Key": "claims", "Area Name": "Accident Claims", "Sort": 40, "Description": "Accident claims: parties, insurers, repair, rental, money, documents" });
-      CORE_GRID = {}; CORE_PERMS = null;
+      CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
       const perms = coreSheet_(CORE_CONFIG.tabs.perms);
       coreGetPerms_().filter(p => p.module === "vehicles" && p.area === "insurance").forEach(p => coreAppendRow_(perms, { "User ID": p.userId, "Module Key": "vehicles", "Area Key": "claims", "Role": p.role }));
-      CORE_GRID = {}; CORE_PERMS = null;
+      CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
       claimsArea = "added";
    }
    const sheet = modSs_("vehicles").getSheetByName("Vehicles");
@@ -1098,7 +1098,7 @@ function vehiclesSetAccess_(owner) {
    const users = coreGetUsers_(true);
    const done = [];
    VEH_SEED.access.forEach(a => {
-      CORE_PERMS = null; CORE_GRID = {};
+      CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
       const p = coreGetPerms_().find(x => x.userId === a[0] && x.module === "vehicles" && !x.area);
       const name = (users.find(u => u.id === a[0]) || {}).name || a[0];
       if (p && p.role === a[1]) return;
@@ -1107,7 +1107,7 @@ function vehiclesSetAccess_(owner) {
       coreLog_(owner, "core", "Permissions", name, "Vehicles", "Role: " + (p ? p.role + " → " : "") + a[1], true);
       done.push(name + " " + a[1]);
    });
-   CORE_PERMS = null; CORE_GRID = {};
+   CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
    const areaRows = coreGetPerms_().filter(x => x.module === "vehicles" && x.area).map(x => x.userId + "/" + x.area + "=" + x.role);
    return "Access: " + (done.join(", ") || "already set") + (areaRows.length ? " · area rows kept: " + areaRows.join(", ") : "");
 }

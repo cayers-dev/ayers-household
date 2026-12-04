@@ -529,10 +529,10 @@ function homeSetup() {
       if (!String(row["Folder ID"] || "").trim()) mods.getRange(row._row, mh["folder id"]).setValue(HOME_FOLDER_ID);
       if (String(row["Status"] || "").trim() !== "Active") { mods.getRange(row._row, mh["status"]).setValue("Active"); out.push("Module on"); }
    }
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
    const areas = coreSheet_(CORE_CONFIG.tabs.areas), have = coreTable_(CORE_CONFIG.tabs.areas).rows;
    HOME_SEED.areas.forEach(a => { if (!have.some(r => r["Module Key"] === a[0] && r["Area Key"] === a[1])) { coreAppendRow_(areas, { "Module Key": a[0], "Area Key": a[1], "Area Name": a[2], "Sort": a[3], "Description": a[4] }); out.push("Area added: " + a[2]); } });
-   CORE_GRID = {}; CORE_PERMS = null;
+   CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
    if (!coreGetPerms_().some(p => p.module === "home")) {
       const perms = coreSheet_(CORE_CONFIG.tabs.perms), users = coreGetUsers_(true);
       HOME_SEED.access.forEach(a => {
@@ -541,9 +541,9 @@ function homeSetup() {
          coreLog_(owner, "core", "Permissions", (users.find(u => u.id === a[0]) || {}).name || a[0], "Home Maintenance & Projects", "Role: " + a[1], true);
          out.push(a[0] + " " + a[1]);
       });
-      CORE_PERMS = null; CORE_GRID = {};
+      CORE_PERMS = null; CORE_GRID = {}; coreCacheClear_();
    }
-   CORE_GRID = {}; MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
+   CORE_GRID = {}; coreCacheClear_(); MOD_SS = {}; MOD_ROWS = {}; CORE_PERMS = null;
    const def = homeDef_();
    modBuildTabs_(def);
    const haveList = modRows_(def, "lists", true).map(r => r["List"] + "|" + String(r["Value"]).toLowerCase());

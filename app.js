@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "62";
+  const APP_VERSION = "63";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -248,7 +248,7 @@
     if (err.code === "AUTH" || err.code === "SETUP") {
       clearToken(); state.me = null; state.authMessage = err.message; render();
     } else if (err.code === "NOT_ALLOWED") {
-      clearToken(); state.me = null; state.notAllowedEmail = err.email || "";
+      clearToken(); forgetBoot(); state.me = null; state.notAllowedEmail = err.email || "";
       if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
       render();
     } else {
@@ -281,7 +281,24 @@
     }
   }
 
+  // The last Home data is kept on this device, so the app opens straight away and then
+  // updates itself quietly (it's cleared when you sign out).
+  const BOOT_KEY = "hh_boot";
+  function saveBoot(r) {
+    try { localStorage.setItem(BOOT_KEY, JSON.stringify({ at: Date.now(), email: String(r.user.email || "").toLowerCase(), data: r })); } catch (e) { /* storage full or off */ }
+  }
+  function cachedBoot(email) {
+    try {
+      const c = JSON.parse(localStorage.getItem(BOOT_KEY) || "null");
+      if (!c || !c.data || !c.data.user || Date.now() - c.at > 14 * 86400000) return null;
+      if (email && c.email !== String(email).toLowerCase()) return null;
+      return c.data;
+    } catch (e) { return null; }
+  }
+  function forgetBoot() { try { localStorage.removeItem(BOOT_KEY); } catch (e) { /* ignore */ } }
+
   function applyBootstrap(r) {
+    saveBoot(r);
     state.me = r.user;
     state.modules = r.modules || [];
     state.roles = r.roles || ["Editor", "Data Entry", "Viewer", "No Access"];
@@ -294,7 +311,7 @@
   async function refresh(silent) {
     try {
       if (!silent) busy(true);
-      applyBootstrap(await api("bootstrap"));
+      applyBootstrap(await api("bootstrap", silent ? {} : { fresh: true }));
       state.log = null;
       render();
       if (!silent) toast("Up to date");
@@ -317,7 +334,7 @@
   }
 
   let syncSeq = 0;
-  async function refreshInBackground() {
+  async function refreshInBackground(failMsg) {
     const mine = ++syncSeq;
     document.body.classList.add("syncing");
     try {
@@ -328,7 +345,7 @@
     } catch (err) {
       if (mine !== syncSeq) return;
       if (["AUTH", "NOT_ALLOWED", "SETUP"].indexOf(err.code) !== -1) handleError(err);
-      else toast("Saved, but the screen couldn’t refresh. Tap refresh to update.", true);
+      else toast(typeof failMsg === "string" ? failMsg : "Saved, but the screen couldn’t refresh. Tap refresh to update.", true);
     } finally {
       if (mine === syncSeq) document.body.classList.remove("syncing");
     }
@@ -374,6 +391,18 @@
   }
 
   async function boot() {
+    // Open instantly from the last Home data on this device (same person), then update quietly.
+    const jwt = !state.session && state.token ? parseJwt(state.token) : null;
+    const last = cachedBoot(jwt ? jwt.email : "");
+    if (last && (state.session || jwt)) {
+      state.booting = false;
+      state.me = last.user;
+      state.modules = last.modules || []; state.roles = last.roles || state.roles; state.roleCan = last.roleCan || {};
+      state.dueSoon = last.dueSoon || []; state.tasks = last.tasks || []; state.admin = last.admin || null;
+      render();
+      refreshInBackground("Couldn’t reach the server — showing what was here last. Tap refresh to try again.").then(() => pullGoogleTasks());
+      return;
+    }
     state.booting = true;
     render();
     try { applyBootstrap(await api("bootstrap")); }
@@ -392,7 +421,7 @@
   }
 
   function signOut() {
-    clearToken();
+    clearToken(); forgetBoot();
     state.me = null; state.admin = null; state.log = null;
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     location.hash = "";

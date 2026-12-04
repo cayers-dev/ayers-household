@@ -157,7 +157,7 @@ function hockeyDef_() {
 // ------------------------------------------------------------
 
 function hockeyToday_() {
-   return Utilities.formatDate(new Date(), coreSs_().getSpreadsheetTimeZone(), "yyyy-MM-dd");
+   return Utilities.formatDate(new Date(), coreTz_(), "yyyy-MM-dd");
 }
 
 // ---- Who sees which season ----
@@ -236,7 +236,7 @@ function hockeyGuard_(user, tableKey, op, row, values) {
    if (row && values && values["Season ID"] && values["Season ID"] !== row["Season ID"]) check(row["Season ID"]);
 }
 
-const hockeyIso_ = d => d instanceof Date ? Utilities.formatDate(d, coreSs_().getSpreadsheetTimeZone(), "yyyy-MM-dd") : String(d || "").slice(0, 10);
+const hockeyIso_ = d => d instanceof Date ? Utilities.formatDate(d, coreTz_(), "yyyy-MM-dd") : String(d || "").slice(0, 10);
 
 function hockeySetting_(def, name, fallback) {
    const r = modRows_(def, "settings").find(x => x["Setting"] === name);
@@ -534,7 +534,7 @@ function hockeyHome_(user, days) {
    const out = { dueSoon: [] };
    modPrefetch_(def);
    const today = hockeyToday_();
-   const tz = coreSs_().getSpreadsheetTimeZone();
+   const tz = coreTz_();
    const users = coreGetUsers_();
    const seasons = hockeySeasonsFor_(def, user, false).filter(s => s["Start Date"] <= today && today <= s["End Date"]);
    if (!seasons.length) return out;
@@ -606,7 +606,7 @@ function hockeySetup() {
    const row = mods.rows.find(r => r["Module Key"] === "hockey");
    const hm = coreHeaderMap_(core).map;
    if (!String(row["Spreadsheet ID"] || "").trim()) core.getRange(row._row, hm["spreadsheet id"]).setValue(HOCKEY_SPREADSHEET_ID);
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
    const def = hockeyDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.admin) || { id: "USR-1" };
@@ -627,7 +627,7 @@ function hockeySetup() {
    ], owner);
 
    // Module is ready: show it as Active.
-   CORE_GRID = {};
+   CORE_GRID = {}; coreCacheClear_();
    const r2 = coreTable_(CORE_CONFIG.tabs.modules).rows.find(r => r["Module Key"] === "hockey");
    core.getRange(r2._row, hm["status"]).setValue("Active");
    console.log("Travel Hockey setup done.");
@@ -664,7 +664,7 @@ const HOCKEY_SEED = {
 //  - Same tidy for the Core Users tab.
 // ------------------------------------------------------------
 function hockeyFix1() {
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    const def = hockeyDef_();
    const ss = modSs_("hockey");
    const tzBefore = ss.getSpreadsheetTimeZone();
@@ -678,7 +678,7 @@ function hockeyFix1() {
    if (last > used) users.getRange(used + 1, 1, last - used, users.getLastColumn()).clearContent();
    users.getRange("D2:E").setDataValidation(modCheckbox_());
    lines.push("Core Users: " + (used - 1) + " people" + (last > used ? " (cleared " + (last - used) + " empty rows)" : ""));
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    const s = modRows_(def, "seasons")[0];
    if (s) lines.push("Season " + s["Season"] + ": " + s["Start Date"] + " to " + s["End Date"]);
    console.log(lines.join("\n"));
@@ -695,7 +695,7 @@ function hockeyFix1() {
 const HOCKEY_IMPORT_SOURCE = "17rYceU8_xX_k2P89PKs2wxxe-6Cr5hDPiJyh5eiL-38";
 
 function hockeyImport2026() {
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    const def = hockeyDef_();
    if (modRows_(def, "settings", true).some(r => r["Setting"] === "Imported 2026-27")) {
       throw new Error("Already imported (Settings tab ▸ Imported 2026-27). Delete that row first only if you really mean to import again.");
@@ -826,7 +826,7 @@ const HOCKEY_2025_CHORES = {              // old name -> chore on today's list
 const HOCKEY_2025_CATEGORIES = { "hotel": "Tournament - Hotel", "tournament": "Tournament - Registration" };
 
 function hockeyImport2025() {
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    let def = hockeyDef_();
    if (modRows_(def, "settings", true).some(r => r["Setting"] === "Imported 2025-26")) {
       throw new Error("Already imported (Settings tab ▸ Imported 2025-26). Delete that row first only if you really mean to import again.");
@@ -935,7 +935,7 @@ function hockeyImport2025() {
 // Adds any new columns (e.g. Seasons ▸ Consequences Off) to the live tabs. Safe to run again.
 function hockeyUpgrade() {
    modBuildTabs_(hockeyDef_());
-   CORE_GRID = {}; MOD_ROWS = {};
+   CORE_GRID = {}; coreCacheClear_(); MOD_ROWS = {};
    const def = hockeyDef_();
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
    const player = hockeySetting_(def, "Player", "") || "USR-3", sport = hockeySetting_(def, "Default Sport", "") || "Hockey";
