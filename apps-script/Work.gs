@@ -66,7 +66,11 @@ function workDef_() {
                { name: "Form", type: "text", default: "B-2CL", hint: "e.g. B-2CL" },
                { name: "Form Title", type: "text", default: "Classified Employee Time Sheet" },
                { name: "Position Title", type: "text" },
-               { name: "Employee Number", type: "text" }
+               { name: "Employee Number", type: "text" },
+               { name: "Form Revision", type: "text", default: "Rev 6/06, PAYROLL", hint: "Top right of the form" },
+               { name: "First Name", label: "Legal first name", type: "text" },
+               { name: "Last Name", label: "Legal last name", type: "text" },
+               { name: "School/Department", label: "School / department", type: "text" }
             ] },
          receipts: { tab: "Receipts", label: "Receipts", id: "Receipt ID", prefix: "RCP-", kind: "record", area: "receipts",
             title: r => [r["Store"], vehNiceDate_(workIso_(r["Date"]))].filter(Boolean).join(" · "),

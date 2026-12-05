@@ -196,49 +196,73 @@
     return { title: "Comp / OT", back: true, html: add + head + body + section("Settings", links) };
   }
 
-  // The monthly time sheet: one line per category, a column per day.
+  // The monthly time sheet, laid out exactly like the paper B-2CL form (and the old sheet's print):
+  // four blocks of days 1–31, each with its position title, account # and description, blank blocks
+  // included, then the privacy notice, signature lines and the payroll-only strip. Categories that
+  // share an account number go in one block (descriptions joined with "; "). More than four
+  // accounts in a month: another page.
   function viewTimesheet(month, personArg) {
     const person = personArg || me();
     if (!/^\d{4}-\d{2}$/.test(month || "")) month = today().slice(0, 7);
-    const y = +month.slice(0, 4), m = +month.slice(5, 7), days = new Date(y, m, 0).getDate();
+    const y = +month.slice(0, 4), m = +month.slice(5, 7);
     const list = rows("entries").filter(r => r["Person"] === person && r["Time Sheet"] === true && String(r["Date"]).slice(0, 7) === month);
     const prof = rows("profiles").find(p => p["Person"] === person) || {};
-    const lines = {};
+    const catOrder = {}; rows("categories").forEach((c, i) => catOrder[c["Category ID"]] = i);
+    const groups = {};
     list.forEach(r => {
-      const k = r["Category ID"] || "";
-      const L = lines[k] = lines[k] || { cells: Array(32).fill(0), total: 0, notes: [] };
-      const d = +String(r["Date"]).slice(8, 10);
-      L.cells[d] = r2(L.cells[d] + (Number(r["Hours"]) || 0)); L.total = r2(L.total + (Number(r["Hours"]) || 0));
+      const c = byId("categories", r["Category ID"]) || {};
+      const acct = String(c["Account"] || "").trim();
+      const k = acct ? "a|" + acct : "c|" + (r["Category ID"] || "");
+      const G = groups[k] = groups[k] || { acct: acct, cats: {}, cells: Array(32).fill(0), total: 0, order: 1e9 };
+      G.cats[r["Category ID"] || ""] = c["Category"] || "";
+      G.order = Math.min(G.order, catOrder[r["Category ID"]] !== undefined ? catOrder[r["Category ID"]] : 1e8);
+      const d = +String(r["Date"]).slice(8, 10), h = Number(r["Hours"]) || 0;
+      G.cells[d] = r2(G.cells[d] + h); G.total = r2(G.total + h);
     });
-    const keys = Object.keys(lines).sort((a, b) => String((byId("categories", a) || {})["Category"] || "").localeCompare(String((byId("categories", b) || {})["Category"] || "")));
-    const dayTot = Array(32).fill(0); keys.forEach(k => lines[k].cells.forEach((c, i) => dayTot[i] = r2(dayTot[i] + c)));
-    const grand = r2(keys.reduce((s, k) => s + lines[k].total, 0));
-    const cell = v => v ? String(v) : "";
-    const dcols = Array.from({ length: days }, (_, i) => i + 1);
+    const blocks = Object.keys(groups).map(k => groups[k]).sort((a, b) => a.order - b.order).map(G => ({
+      acct: G.acct, cells: G.cells, total: G.total, pos: prof["Position Title"] || "",
+      desc: Object.keys(G.cats).sort((a, b) => (catOrder[a] || 0) - (catOrder[b] || 0)).map(id => G.cats[id]).filter(Boolean).join("; ")
+    }));
+    while (blocks.length === 0 || blocks.length % 4) blocks.push({ acct: "", cells: Array(32).fill(0), total: 0, pos: "", desc: "" });
+    const num = v => v ? String(v) : "";
+    const days = Array.from({ length: 31 }, (_, i) => i + 1);
+    const block = b => '<tbody class="b2-block">' +
+      '<tr class="b2-days">' + days.map(d => '<td' + (d === 17 ? ' class="b2-mid"' : "") + '>' + d + '</td>').join("") + '<td class="b2-tot"><b>Total</b></td></tr>' +
+      '<tr class="b2-vals">' + days.map(d => '<td' + (d === 17 ? ' class="b2-mid"' : "") + '>' + num(b.cells[d]) + '</td>').join("") + '<td class="b2-tot"><b>' + num(b.total) + (b.total ? "" : "0") + '</b></td></tr>' +
+      '<tr class="b2-pos"><td colspan="17" class="b2-mid"><span class="b2-lbl">Position Title:</span><b>' + esc(b.pos) + '</b></td>' +
+        '<td colspan="15" rowspan="2" class="b2-acct"><span class="b2-lbl b2-albl">Acct #:</span><b>' + esc(b.acct) + '</b></td></tr>' +
+      '<tr class="b2-desc"><td colspan="17" class="b2-mid"><span class="b2-lbl b2-small">Description/Notes:</span><b>' + esc(b.desc) + '</b></td></tr></tbody>';
+    const line = (v, cls) => '<span class="b2-line' + (cls ? " " + cls : "") + '">' + esc(v || "") + '</span>';
+    const page = chunk => '<div class="b2">' +
+      '<div class="b2-h1"><span></span><span class="b2-c">' + esc(String(prof["Employer"] || "").toUpperCase()) + '</span><span class="b2-r">' + esc(prof["Form"] || "") + '</span></div>' +
+      '<div class="b2-h2"><span class="b2-my"><b>Month</b>' + line(MONTHS_LONG[m - 1].toUpperCase(), "b2-mo") + '<b>Year</b>' + line(String(y), "b2-yr") + '</span>' +
+        '<span class="b2-c"><b>' + esc(String(prof["Form Title"] || "").toUpperCase()) + '</b></span><span class="b2-r">' + esc(prof["Form Revision"] || "Rev 6/06, PAYROLL") + '</span></div>' +
+      '<div class="b2-h3"><span>Month and Year must be indicated to process pay</span><span>*Additional Time is time worked in excess of regular assignment (additional, overtime, workshops, mandatory meetings) where reimbursement is req’d</span></div>' +
+      '<table class="b2-grid"><colgroup>' + days.map(() => '<col class="b2-dc">').join("") + '<col class="b2-tc"></colgroup>' + chunk.map(block).join("") + '</table>' +
+      '<p class="b2-privacy">The Federal Privacy Act of 1974 requires that you be notified that disclosure of your Social Security number is mandatory pursuany to the authority of the Cajon Valley Union School District under Article IX, Sec 9 of the California constitution. This record-keeping system was established prior to January 1, 1975. The Social Security number is used to verify your identity. The District will not disclose a recipient’s Social Security number without the consent of the recipient, except as mandated by law.</p>' +
+      '<div class="b2-sign">' +
+        '<div class="b2-row"><span class="b2-sl">Employee Signature</span>' + line("") + '</div><div class="b2-row"><span class="b2-sr">Social Security #</span>' + line("") + '</div>' +
+        '<div class="b2-row"><span class="b2-sl">Supervisor Approval</span>' + line("") + '</div><div class="b2-row"><span class="b2-sr">First Name</span>' + line(prof["First Name"], "b2-fn") + '<span class="b2-ln">Last Name</span>' + line(prof["Last Name"]) + '</div>' +
+        '<div class="b2-row"><span class="b2-sl">School/Department</span>' + line(prof["School/Department"]) + '</div><div class="b2-row b2-ink"><b>Please PRINT legal name. Must be completed in ink, no white out allowed.</b></div>' +
+      '</div>' +
+      '<div class="b2-payroll"><b>DO NOT WRITE BELOW - PAYROLL USE ONLY</b></div><div class="b2-hash"><span>#</span></div></div>';
+    const pages = []; for (let i = 0; i < blocks.length; i += 4) pages.push(page(blocks.slice(i, i + 4)));
     const prevM = m === 1 ? (y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0"), nextM = m === 12 ? (y + 1) + "-01" : y + "-" + String(m + 1).padStart(2, "0");
     const suffix = person !== me() ? "/" + encodeURIComponent(person) : "";
     const nav = '<div class="actions wk-noprint" style="margin:0 0 8px"><a class="btn" href="#/work/timesheet/' + prevM + suffix + '">‹ ' + MONTHS[(m + 10) % 12] + '</a>' +
       '<a class="btn" href="#/work/timesheet/' + nextM + suffix + '">' + MONTHS[m % 12] + ' ›</a><button class="btn primary" data-wk="print">Print</button></div>';
-    const sheet = '<div class="wk-print wk-ts">' +
-      '<div class="wk-ts-head"><div><b>' + esc(String(prof["Employer"] || "").toUpperCase()) + '</b><br>' + esc(String(prof["Form Title"] || "Time Sheet").toUpperCase()) + '</div>' +
-      '<div class="wk-ts-form">' + esc(prof["Form"] || "") + '</div></div>' +
-      '<div class="wk-ts-info"><div><span>Name</span><b>' + esc(uname(person)) + '</b></div><div><span>Month / Year</span><b>' + esc(MONTHS_LONG[m - 1] + " " + y) + '</b></div>' +
-      '<div><span>Position title</span><b>' + esc(prof["Position Title"] || "") + '</b></div><div><span>Employee #</span><b>' + esc(prof["Employee Number"] || "") + '</b></div></div>' +
-      '<div class="wk-ts-wrap"><table class="wk-ts-grid"><thead><tr><th class="wk-ts-acct">Account #</th><th class="wk-ts-desc">Description</th>' + dcols.map(d => '<th>' + d + '</th>').join("") + '<th>Total</th></tr></thead><tbody>' +
-      (keys.map(k => { const c = byId("categories", k) || {}, L = lines[k];
-        return '<tr><td class="wk-ts-acct">' + esc(c["Account"] || "") + '</td><td class="wk-ts-desc">' + esc(c["Category"] || "(no category)") + '</td>' + dcols.map(d => '<td>' + cell(L.cells[d]) + '</td>').join("") + '<td><b>' + cell(L.total) + '</b></td></tr>'; }).join("") ||
-        '<tr><td colspan="' + (days + 3) + '" class="wk-ts-none">No time sheet entries this month.</td></tr>') +
-      '</tbody><tfoot><tr><td></td><td class="wk-ts-desc"><b>Total</b></td>' + dcols.map(d => '<td>' + cell(dayTot[d]) + '</td>').join("") + '<td><b>' + cell(grand) + '</b></td></tr></tfoot></table></div>' +
-      '<div class="wk-ts-sign"><div>Employee signature</div><div>Date</div><div>Supervisor signature</div><div>Date</div></div></div>';
-    const missing = !prof["Position Title"] ? '<p class="hint wk-noprint">Add your position title and employee number on <a href="#/work/profile' + suffix + '">Time sheet details</a>.</p>' : "";
-    return { title: "Time sheet · " + MONTHS[m - 1] + " " + y, back: true, html: nav + missing + sheet };
+    const missing = !prof["Position Title"] || !prof["First Name"] || !prof["Last Name"] ? '<p class="hint wk-noprint">Fill in your position title, legal first and last name and school / department on <a href="#/work/profile' + suffix + '">Time sheet details</a>.</p>' : "";
+    // Printed on letter paper, portrait, like the original.
+    const pageCss = '<style>@media print { @page { size: letter portrait; margin: 0.35in; } }</style>';
+    return { title: "Time sheet · " + MONTHS[m - 1] + " " + y, back: true, html: pageCss + nav + missing + '<div class="wk-print wk-ts"><div class="b2-wrap">' + pages.join('<div class="b2-break"></div>') + '</div></div>' };
   }
 
   function viewProfile(personArg) {
     const person = personArg || me();
     const p = rows("profiles").find(x => x["Person"] === person);
     const f = n => M.shownValue(ctx, ctx.schema("profiles").fields.find(x => x.name === n), p ? p[n] : "");
-    const html = (p ? kv([["Person", uname(person)], ["Employer", f("Employer")], ["Form", f("Form")], ["Form title", f("Form Title")], ["Position title", f("Position Title")], ["Employee number", f("Employee Number")]]) : empty("No time sheet details yet.")) +
+    const html = (p ? kv([["Person", uname(person)], ["Employer", f("Employer")], ["Form", f("Form")], ["Form title", f("Form Title")], ["Position title", f("Position Title")], ["Employee number", f("Employee Number")], ["Form revision", f("Form Revision")],
+      ["Legal name", [f("First Name"), f("Last Name")].filter(Boolean).join(" ")], ["School / department", f("School/Department")]]) : empty("No time sheet details yet.")) +
       '<div class="actions">' + (p ? (can("profiles", "edit", p) ? '<button class="btn" data-mod-edit="profiles" data-id="' + esc(p["Profile ID"]) + '">Edit</button>' : "") :
         (can("profiles", "add") ? '<button class="btn primary" data-wk="add-profile" data-id="' + esc(person) + '">Add details</button>' : "")) + '</div>';
     return { title: "Time sheet details", back: true, html: html };
