@@ -15,7 +15,8 @@
 //   (this week included). Met = total earned so far ≥ total required so far.
 //   A week that isn't met (and isn't excluded) raises the consequence level by 1
 //   and makes the next week a consequence week. Level n = consequences 1..n.
-//   While behind, the week's target gets Season ▸ Past Due Extra on top.
+//   While behind, the week's target gets the amount behind on top, capped at
+//   Season ▸ Past Due Extra (15: behind $8 adds $8; behind $40 adds $15).
 // ============================================================
 
 function hockeyDef_() {
@@ -37,7 +38,7 @@ function hockeyDef_() {
                  hint: "Weekly: a target each week, with consequences. Monthly: a target each month, no consequences." },
                { name: "Consequences Off", label: "Turn off consequences", type: "bool",
                  hint: "No consequence weeks or levels this season. Weekly targets (and any past-due extra) still apply." },
-               { name: "Past Due Extra", type: "money", required: true, default: 15, hint: "Added to the week's target while behind" },
+               { name: "Past Due Extra", type: "money", required: true, default: 15, hint: "Most added to the week's target while behind: adds the amount behind, up to this" },
                { name: "Notes", type: "longtext" }
             ] },
          earnings: { tab: "Earnings", label: "Earnings", id: "Earning ID", prefix: "ERN-", kind: "record", area: "earnings",
@@ -348,6 +349,8 @@ function hockeyWeeks_(season, expenses, earnings, flags, today) {
       const exclude = !!(flag && flag["Exclude"]);
       const state = weI < today ? "done" : (wsI <= today ? "current" : "future");
       const pastDue = prevDiff !== null && prevDiff < -0.005;
+      // Past due adds what's behind, up to the season's cap (Past Due Extra).
+      const pastDueAdd = pastDue ? hockeyR_(extra > 0 ? Math.min(-prevDiff, extra) : 0) : 0;
       let met = "";
       if (state !== "future") met = exclude ? "Exc" : (diff >= -0.005 ? "Y" : "N");
       const consequenceWeek = consOn && prevMissed;
@@ -357,8 +360,8 @@ function hockeyWeeks_(season, expenses, earnings, flags, today) {
          weeklyRequired: hockeyR_(weeklyRequired), required: hockeyR_(cumReq),
          weeklyEarned: hockeyR_(weeklyEarned), earned: hockeyR_(cumEarn), diff: hockeyR_(diff),
          met: met, consequenceWeek: consequenceWeek, exclude: exclude, note: flag ? flag["Note"] || "" : "",
-         pastDue: pastDue, remaining: hockeyR_(weeklyRequired - weeklyEarned + (pastDue ? extra : 0)),
-         target: hockeyR_(weeklyRequired + (pastDue ? extra : 0)), level: level
+         pastDue: pastDue, pastDueAdd: pastDueAdd, remaining: hockeyR_(weeklyRequired - weeklyEarned + pastDueAdd),
+         target: hockeyR_(weeklyRequired + pastDueAdd), level: level
       });
       prevDiff = diff;
       prevMissed = state === "done" && met === "N";
@@ -489,7 +492,7 @@ function hockeyLoad_(req, user) {
    } else if (shows("earnings")) {
       // Planning needs the month's required amount even without the totals screen.
       out.weeks = weeks.map(w => ({ start: w.start, end: w.end, weeklyRequired: w.weeklyRequired, state: w.state,
-         target: w.target, remaining: w.remaining, weeklyEarned: w.weeklyEarned, pastDue: w.pastDue }));
+         target: w.target, remaining: w.remaining, weeklyEarned: w.weeklyEarned, pastDue: w.pastDue, pastDueAdd: w.pastDueAdd }));
       if (months) out.months = months.map(x => ({ start: x.start, end: x.end, toEarn: x.toEarn, state: x.state }));
    }
    if (shows("expenses")) out.expenses = expensesAll.filter(inSeason);
@@ -552,7 +555,7 @@ function hockeyHome_(user, days) {
             if (mo) { left = Math.max(0, mo.required - mo.earned); end = mo.end; label = "This month"; }
          } else {
             const w = hockeyWeeks_(season, expenses, earnings, modRows_(def, "weekflags"), today).find(x => x.state === "current");
-            if (w) { left = Math.max(0, w.remaining); end = w.end; label = "This week"; extra = w.pastDue ? " (includes past-due extra)" : ""; }
+            if (w) { left = Math.max(0, w.remaining); end = w.end; label = "This week"; extra = w.pastDue && w.pastDueAdd ? " (includes $" + Number(w.pastDueAdd).toFixed(2) + " past due)" : ""; }
          }
          if (left !== null) {
             summaries.push({ mine: owner === user.id, text: (owner === user.id || seasons.length === 1 && !first ? "" : first + ": ") +
