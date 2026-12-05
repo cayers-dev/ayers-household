@@ -431,7 +431,12 @@
   // Past due adds the amount behind, up to the season's Past Due Extra.
   function weekReq(w) {
     const extra = Number((season() || {})["Past Due Extra"]) || 0, add = Number(w.pastDueAdd) || 0;
-    if (w.state === "future") return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate' + (extra ? ' · plus what’s past due (up to ' + money(extra) + ') if still behind when the week starts' : "") + '</em></div>';
+    // Coming weeks: past due is projected, assuming each earlier week's target is met.
+    if (w.state === "future") {
+      if (w.projected === undefined) return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate' + (extra ? ' · plus what’s past due (up to ' + money(extra) + ') if still behind when the week starts' : "") + '</em></div>';
+      if (!add) return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b><em>estimate</em></div>';
+      return '<div class="hk-req"><span>Week required</span><b>' + money(w.target) + '</b><em>' + money(w.weeklyRequired) + ' + ' + money(add) + ' past due = ' + money(w.target) + ' · estimate</em></div>';
+    }
     if (!w.pastDue || !add) return '<div><span>Week required</span><b>' + money(w.weeklyRequired) + '</b></div>';
     return '<div class="hk-req"><span>Week required</span><b>' + money(w.target) + '</b><em>' + money(w.weeklyRequired) + ' + ' + money(add) + ' past due = ' + money(w.target) + '</em></div>';
   }

@@ -15,8 +15,9 @@
 //   (this week included). Met = total earned so far ≥ total required so far.
 //   A week that isn't met (and isn't excluded) raises the consequence level by 1
 //   and makes the next week a consequence week. Level n = consequences 1..n.
-//   While behind, the week's target gets the amount behind on top, capped at
-//   Season ▸ Past Due Extra (15: behind $8 adds $8; behind $40 adds $15).
+//   While behind, the week's target gets the amount behind at the end of last week
+//   on top, capped at Season ▸ Past Due Extra (15: behind $8 adds $8; behind $40
+//   adds $15). Coming weeks project it, assuming each earlier target is met.
 // ============================================================
 
 function hockeyDef_() {
@@ -336,6 +337,9 @@ function hockeyWeeks_(season, expenses, earnings, flags, today) {
 
    const weeks = [];
    let cumReq = 0, cumEarn = 0, prevDiff = null, prevMissed = false, level = 0;
+   // Coming weeks: past due is projected from where the week before should end, assuming each
+   // week's target (week + past due) is met; this week counts what's earned if that's more.
+   let proj = 0;
    for (let i = 0; i < nWeeks; i++) {
       const ws = new Date(start.getTime() + i * 7 * 86400000), we = new Date(ws.getTime() + 6 * 86400000);
       const wsI = iso(ws), weI = iso(we);
@@ -348,9 +352,13 @@ function hockeyWeeks_(season, expenses, earnings, flags, today) {
       const flag = flagOf[wsI];
       const exclude = !!(flag && flag["Exclude"]);
       const state = weI < today ? "done" : (wsI <= today ? "current" : "future");
-      const pastDue = prevDiff !== null && prevDiff < -0.005;
-      // Past due adds what's behind, up to the season's cap (Past Due Extra).
-      const pastDueAdd = pastDue ? hockeyR_(extra > 0 ? Math.min(-prevDiff, extra) : 0) : 0;
+      // Past due adds what was behind at the end of last week, up to the season's cap (Past Due Extra).
+      const behindBy = state === "future" ? -proj : (prevDiff === null ? 0 : -prevDiff);
+      const pastDue = behindBy > 0.005;
+      const pastDueAdd = pastDue ? hockeyR_(extra > 0 ? Math.min(behindBy, extra) : 0) : 0;
+      if (state === "done") proj = diff;
+      else if (state === "current") proj = Math.max(diff, (prevDiff || 0) + pastDueAdd);
+      else proj = proj + pastDueAdd;
       let met = "";
       if (state !== "future") met = exclude ? "Exc" : (diff >= -0.005 ? "Y" : "N");
       const consequenceWeek = consOn && prevMissed;
@@ -360,7 +368,7 @@ function hockeyWeeks_(season, expenses, earnings, flags, today) {
          weeklyRequired: hockeyR_(weeklyRequired), required: hockeyR_(cumReq),
          weeklyEarned: hockeyR_(weeklyEarned), earned: hockeyR_(cumEarn), diff: hockeyR_(diff),
          met: met, consequenceWeek: consequenceWeek, exclude: exclude, note: flag ? flag["Note"] || "" : "",
-         pastDue: pastDue, pastDueAdd: pastDueAdd, remaining: hockeyR_(weeklyRequired - weeklyEarned + pastDueAdd),
+         pastDue: pastDue, pastDueAdd: pastDueAdd, projected: state === "future", remaining: hockeyR_(weeklyRequired - weeklyEarned + pastDueAdd),
          target: hockeyR_(weeklyRequired + pastDueAdd), level: level
       });
       prevDiff = diff;
