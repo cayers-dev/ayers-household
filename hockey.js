@@ -442,23 +442,45 @@
     return '<div class="hk-req"><span>Week required</span><b>' + money(w.target) + '</b><em>' + money(w.weeklyRequired) + ' + ' + money(add) + ' past due = ' + money(w.target) + '</em></div>';
   }
 
+  // Open (not done) chores planned in a week, from a given day on.
+  function plannedIn(w, from) {
+    const plans = (D().plan || []).filter(p => { const day = String(p["Date"]).slice(0, 10); return p["Status"] !== "Done" && day >= w.start && day <= w.end && day >= (from || ""); });
+    return { n: plans.length, amt: plans.reduce((x, p) => x + (Number((choreById(p["Chore ID"]) || {})["Amount"]) || 0), 0) };
+  }
+  const kvCell = (label, value, cls, note) => '<div><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : "") + '>' + value + '</b>' + (note ? '<em>' + note + '</em>' : "") + '</div>';
+  const diffCell = (label, n) => kvCell(label, money(n), n < -0.005 ? "neg" : "pos");
+
+  // A coming week: 1) week required · planned · difference; 2) required by week's end · earned so far · difference.
   function futureBody(w) {
     const d = D();
     const sofar = d.weeks.filter(x => x.state !== "future").slice(-1)[0];
     const earned = sofar ? sofar.earned : 0;
-    const inWeek = x => x >= w.start && x <= w.end;
-    const plans = (d.plan || []).filter(p => inWeek(String(p["Date"]).slice(0, 10)) && p["Status"] !== "Done");
-    const planAmt = plans.reduce((x, p) => x + (Number((choreById(p["Chore ID"]) || {})["Amount"]) || 0), 0);
-    const evs = (d.events || []).filter(e => inWeek(String(e["Start"]).slice(0, 10))).sort((a, b) => String(a["Start"]).localeCompare(String(b["Start"])));
-    return '<div class="hk-kv">' +
-      weekReq(w) +
-      '<div><span>Total required by then</span><b>' + money(w.required) + '</b></div>' +
-      '<div><span>Earned to date</span><b>' + money(earned) + '</b></div>' +
-      '<div><span>Needed by week’s end</span><b class="' + (w.required - earned > 0.005 ? "neg" : "pos") + '">' + money(Math.max(0, w.required - earned)) + '</b></div>' +
-      (d.plan ? '<div><span>Chores planned</span><b>' + money(planAmt) + '</b><em>' + plural(plans.length, "chore") + '</em></div>' : "") +
+    const need = w.target !== undefined && w.projected ? w.target : w.weeklyRequired;
+    const pl = plannedIn(w);
+    const evs = (d.events || []).filter(e => { const day = String(e["Start"]).slice(0, 10); return day >= w.start && day <= w.end; }).sort((a, b) => String(a["Start"]).localeCompare(String(b["Start"])));
+    return '<div class="hk-rows">' +
+      '<div class="hk-kv c3">' + weekReq(w) +
+        (d.plan ? kvCell("Planned", money(pl.amt), "", plural(pl.n, "chore")) + diffCell("Difference", pl.amt - need) : "") + '</div>' +
+      '<div class="hk-kv c3">' + kvCell("Required by week’s end", money(w.required)) + kvCell("Current earned", money(earned)) + diffCell("Difference", earned - w.required) + '</div>' +
       '</div>' +
       (evs.length ? '<div class="hk-wk-events">' + evs.map(e => '<a href="#/hockey/event/' + encodeURIComponent(e["Event ID"]) + '"><b>' + esc(fmtDay(e["Start"], { month: undefined, day: undefined })) + (fmtTime(e["Start"]) ? " " + esc(fmtTime(e["Start"])) : "") + '</b> ' + esc(ctx.title("events", e)) + '</a>').join("") + '</div>' : "") +
       (d.plan && can("earnings", "add") ? '<div class="hk-wk-plan"><a class="link-btn" href="#/hockey/plan/' + w.start.slice(0, 7) + '">Plan chores</a></div>' : "");
+  }
+
+  // This week: week required · earned, still to earn · chores planned (rest of the week), then the season totals.
+  // Past weeks: week required · earned · short/over, then the season totals.
+  function weekBody(w) {
+    const d = D();
+    const toEarn = kvCell(w.remaining > 0.005 ? (w.state === "current" ? "Still to earn" : "Short of target") : "Over target", money(Math.abs(w.remaining)), w.remaining > 0.005 ? "neg" : "pos");
+    const totals = '<div class="hk-kv c3">' + kvCell("Total required", money(w.required)) + kvCell("Total earned", money(w.earned)) + diffCell("Difference", w.diff) + '</div>';
+    if (w.state === "current") {
+      const pl = plannedIn(w, today());
+      return '<div class="hk-rows">' +
+        '<div class="hk-kv c2">' + weekReq(w) + kvCell("Week earned", money(w.weeklyEarned)) + '</div>' +
+        '<div class="hk-kv c2">' + toEarn + (d.plan ? kvCell("Chores planned", money(pl.amt), "", plural(pl.n, "chore") + " left this week") : "") + '</div>' +
+        totals + '</div>';
+    }
+    return '<div class="hk-rows"><div class="hk-kv c3">' + weekReq(w) + kvCell("Week earned", money(w.weeklyEarned)) + toEarn + '</div>' + totals + '</div>';
   }
 
   function viewWeeks() {
@@ -469,15 +491,7 @@
     const card = w => '<div class="card hk-wk ' + w.state + (w.state === "current" ? " now" : "") + '" id="wk-' + w.start + '">' +
       '<div class="hk-wk-head"><b>Week ' + w.n + '</b><span class="meta">' + esc(weekRange(w)) + '</span><span class="hk-pills">' + metPill(w) +
         (w.consequenceWeek ? pill("Consequence week", "bad") : "") + '</span></div>' +
-      (w.state === "future" ? futureBody(w) :
-      '<div class="hk-kv">' +
-        weekReq(w) +
-        '<div><span>Week earned</span><b>' + money(w.weeklyEarned) + '</b></div>' +
-        '<div><span>' + (w.remaining > 0.005 ? (w.state === "current" ? "Still to earn" : "Short of target") : "Over target") + '</span><b class="' + (w.remaining > 0.005 ? "neg" : "pos") + '">' + money(Math.abs(w.remaining)) + '</b>' + '</div>' +
-        '<div><span>Total required</span><b>' + money(w.required) + '</b></div>' +
-        '<div><span>Total earned</span><b>' + money(w.earned) + '</b></div>' +
-        '<div><span>Difference</span><b class="' + (w.diff < -0.005 ? "neg" : "pos") + '">' + money(w.diff) + '</b></div>' +
-      '</div>') +
+      (w.state === "future" ? futureBody(w) : weekBody(w)) +
       '<div class="hk-wk-foot"><span class="meta">Billable expenses to date ' + money(w.totalExp) + (w.note ? ' · ' + esc(w.note) : "") + '</span>' +
         (w.state !== "future" ? entriesBtn(w.start, w.end, "Week " + w.n + " · " + weekRange(w)) : "") +
         (canEx && w.state !== "future" ? '<button class="link-btn" data-hk="exclude" data-week="' + w.start + '" data-on="' + (w.exclude ? "0" : "1") + '">' + (w.exclude ? "Count again" : "Exclude") + '</button>' : "") + '</div></div>';
