@@ -467,7 +467,7 @@
       (d.plan && can("earnings", "add") ? '<div class="hk-wk-plan"><a class="link-btn" href="#/hockey/plan/' + w.start.slice(0, 7) + '">Plan chores</a></div>' : "");
   }
 
-  // This week: week required · earned, still to earn · chores planned (rest of the week), then the season totals.
+  // This week: week required · earned; still to earn · planned (rest of the week) · difference; then the season totals.
   // Past weeks: week required · earned · short/over, then the season totals.
   function weekBody(w) {
     const d = D();
@@ -477,7 +477,7 @@
       const pl = plannedIn(w, today());
       return '<div class="hk-rows">' +
         '<div class="hk-kv c2">' + weekReq(w) + kvCell("Week earned", money(w.weeklyEarned)) + '</div>' +
-        '<div class="hk-kv c2">' + toEarn + (d.plan ? kvCell("Chores planned", money(pl.amt), "", plural(pl.n, "chore") + " left this week") : "") + '</div>' +
+        '<div class="hk-kv ' + (d.plan ? "c3" : "c2") + '">' + toEarn + (d.plan ? kvCell("Planned", money(pl.amt), "", plural(pl.n, "chore") + " left") + diffCell("Difference", pl.amt - Math.max(0, w.remaining)) : "") + '</div>' +
         totals + '</div>';
     }
     return '<div class="hk-rows"><div class="hk-kv c3">' + weekReq(w) + kvCell("Week earned", money(w.weeklyEarned)) + toEarn + '</div>' + totals + '</div>';
