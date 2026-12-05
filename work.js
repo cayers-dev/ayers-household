@@ -192,7 +192,7 @@
     const add = can("entries", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-wk="add-entry">' + ICONS.plus + 'Time entry</button>' +
       '<a class="btn" href="#/work/timesheet/' + today().slice(0, 7) + (person !== me() ? "/" + encodeURIComponent(person) : "") + '">' + IC.sheet + ' Time sheet</a></div>' : "";
     const links = '<div class="card list">' + linkRow("#/work/categories", IC.tag, "Time sheet categories", "Descriptions and account numbers") +
-      linkRow("#/work/profile" + (person !== me() ? "/" + encodeURIComponent(person) : ""), IC.sheet, "Time sheet details", "Employer, position title, employee number") + '</div>';
+      linkRow("#/work/profile" + (person !== me() ? "/" + encodeURIComponent(person) : ""), IC.sheet, "Time sheet details", "Employer, position title, employee ID, legal name") + '</div>';
     return { title: "Comp / OT", back: true, html: add + head + body + section("Settings", links) };
   }
 
@@ -232,6 +232,8 @@
       '<tr class="b2-pos"><td colspan="17" class="b2-mid"><span class="b2-lbl">Position Title:</span><b>' + esc(b.pos) + '</b></td>' +
         '<td colspan="15" rowspan="2" class="b2-acct"><span class="b2-lbl b2-albl">Acct #:</span><b>' + esc(b.acct) + '</b></td></tr>' +
       '<tr class="b2-desc"><td colspan="17" class="b2-mid"><span class="b2-lbl b2-small">Description/Notes:</span><b>' + esc(b.desc) + '</b></td></tr></tbody>';
+    // Employee ID printed like the old sheet: 6 digits as 123-456.
+    const empId = v => { const d = String(v || "").trim(); return /^\d{6}$/.test(d) ? d.slice(0, 3) + "-" + d.slice(3) : d; };
     const line = (v, cls) => '<span class="b2-line' + (cls ? " " + cls : "") + '">' + esc(v || "") + '</span>';
     const page = chunk => '<div class="b2">' +
       '<div class="b2-h1"><span></span><span class="b2-c">' + esc(String(prof["Employer"] || "").toUpperCase()) + '</span><span class="b2-r">' + esc(prof["Form"] || "") + '</span></div>' +
@@ -241,7 +243,7 @@
       '<table class="b2-grid"><colgroup>' + days.map(() => '<col class="b2-dc">').join("") + '<col class="b2-tc"></colgroup>' + chunk.map(block).join("") + '</table>' +
       '<p class="b2-privacy">The Federal Privacy Act of 1974 requires that you be notified that disclosure of your Social Security number is mandatory pursuany to the authority of the Cajon Valley Union School District under Article IX, Sec 9 of the California constitution. This record-keeping system was established prior to January 1, 1975. The Social Security number is used to verify your identity. The District will not disclose a recipient’s Social Security number without the consent of the recipient, except as mandated by law.</p>' +
       '<div class="b2-sign">' +
-        '<div class="b2-row"><span class="b2-sl">Employee Signature</span>' + line("") + '</div><div class="b2-row"><span class="b2-sr">Social Security #</span>' + line("") + '</div>' +
+        '<div class="b2-row"><span class="b2-sl">Employee Signature</span>' + line("") + '</div><div class="b2-row"><span class="b2-sr">Employee ID</span>' + line(empId(prof["Employee Number"])) + '</div>' +
         '<div class="b2-row"><span class="b2-sl">Supervisor Approval</span>' + line("") + '</div><div class="b2-row"><span class="b2-sr">First Name</span>' + line(prof["First Name"], "b2-fn") + '<span class="b2-ln">Last Name</span>' + line(prof["Last Name"]) + '</div>' +
         '<div class="b2-row"><span class="b2-sl">School/Department</span>' + line(prof["School/Department"]) + '</div><div class="b2-row b2-ink"><b>Please PRINT legal name. Must be completed in ink, no white out allowed.</b></div>' +
       '</div>' +
@@ -251,7 +253,7 @@
     const suffix = person !== me() ? "/" + encodeURIComponent(person) : "";
     const nav = '<div class="actions wk-noprint" style="margin:0 0 8px"><a class="btn" href="#/work/timesheet/' + prevM + suffix + '">‹ ' + MONTHS[(m + 10) % 12] + '</a>' +
       '<a class="btn" href="#/work/timesheet/' + nextM + suffix + '">' + MONTHS[m % 12] + ' ›</a><button class="btn primary" data-wk="print">Print</button></div>';
-    const missing = !prof["Position Title"] || !prof["First Name"] || !prof["Last Name"] ? '<p class="hint wk-noprint">Fill in your position title, legal first and last name and school / department on <a href="#/work/profile' + suffix + '">Time sheet details</a>.</p>' : "";
+    const missing = !prof["Position Title"] || !prof["Employee Number"] || !prof["First Name"] || !prof["Last Name"] ? '<p class="hint wk-noprint">Fill in your position title, employee ID, legal first and last name and school / department on <a href="#/work/profile' + suffix + '">Time sheet details</a>.</p>' : "";
     // Printed on letter paper, portrait, like the original.
     const pageCss = '<style>@media print { @page { size: letter portrait; margin: 0.35in; } }</style>';
     return { title: "Time sheet · " + MONTHS[m - 1] + " " + y, back: true, html: pageCss + nav + missing + '<div class="wk-print wk-ts"><div class="b2-wrap">' + pages.join('<div class="b2-break"></div>') + '</div></div>' };
@@ -261,7 +263,7 @@
     const person = personArg || me();
     const p = rows("profiles").find(x => x["Person"] === person);
     const f = n => M.shownValue(ctx, ctx.schema("profiles").fields.find(x => x.name === n), p ? p[n] : "");
-    const html = (p ? kv([["Person", uname(person)], ["Employer", f("Employer")], ["Form", f("Form")], ["Form title", f("Form Title")], ["Position title", f("Position Title")], ["Employee number", f("Employee Number")], ["Form revision", f("Form Revision")],
+    const html = (p ? kv([["Person", uname(person)], ["Employer", f("Employer")], ["Form", f("Form")], ["Form title", f("Form Title")], ["Position title", f("Position Title")], ["Employee ID", f("Employee Number")], ["Form revision", f("Form Revision")],
       ["Legal name", [f("First Name"), f("Last Name")].filter(Boolean).join(" ")], ["School / department", f("School/Department")]]) : empty("No time sheet details yet.")) +
       '<div class="actions">' + (p ? (can("profiles", "edit", p) ? '<button class="btn" data-mod-edit="profiles" data-id="' + esc(p["Profile ID"]) + '">Edit</button>' : "") :
         (can("profiles", "add") ? '<button class="btn primary" data-wk="add-profile" data-id="' + esc(person) + '">Add details</button>' : "")) + '</div>';

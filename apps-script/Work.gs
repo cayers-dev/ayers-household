@@ -66,7 +66,7 @@ function workDef_() {
                { name: "Form", type: "text", default: "B-2CL", hint: "e.g. B-2CL" },
                { name: "Form Title", type: "text", default: "Classified Employee Time Sheet" },
                { name: "Position Title", type: "text" },
-               { name: "Employee Number", type: "text" },
+               { name: "Employee Number", label: "Employee ID", type: "text", asText: true, hint: "Printed on the time sheet" },
                { name: "Form Revision", type: "text", default: "Rev 6/06, PAYROLL", hint: "Top right of the form" },
                { name: "First Name", label: "Legal first name", type: "text" },
                { name: "Last Name", label: "Legal last name", type: "text" },
