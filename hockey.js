@@ -308,7 +308,7 @@
     const open = items.filter(p => p["Status"] !== "Done");
     const plannedTotal = open.reduce((s, p) => s + price(p), 0);
     const plannedAhead = open.filter(p => String(p["Date"]).slice(0, 10) >= t0).reduce((s, p) => s + price(p), 0);
-    // Month target: each week's target (with the past-due extra where it applied); coming weeks at their base amount.
+    // Month target: each week's target with its past due (coming weeks: projected past due).
     // Still to plan looks forward: what's left of this week's target + the coming weeks this month - chores planned from today.
     let target, ahead, past;
     if (d.months) {
@@ -320,11 +320,12 @@
       // A week belongs to the month holding most of its days (its Thursday).
       const monthOf = w => { const t = parseIso(w.start); t.setDate(t.getDate() + 3); return isoDay(t).slice(0, 7); };
       const wk = (d.weeks || []).filter(w => monthOf(w) === month);
-      const tgt = w => w.state === "future" ? w.weeklyRequired : (w.target !== undefined ? w.target : w.weeklyRequired);
+      // Coming weeks count their projected past due too (when the server sends it).
+      const tgt = w => w.target !== undefined && (w.state !== "future" || w.projected) ? w.target : w.weeklyRequired;
       target = wk.reduce((s, w) => s + tgt(w), 0);
       past = wk.length > 0 && wk.every(w => w.state === "done");
       ahead = wk.reduce((s, w) => s + (w.state === "current" ? Math.max(0, w.remaining !== undefined ? w.remaining : w.weeklyRequired - (w.weeklyEarned || 0))
-        : w.state === "future" ? w.weeklyRequired : 0), 0);
+        : w.state === "future" ? tgt(w) : 0), 0);
     }
     const toPlan = ahead - plannedAhead;
     const canPlan = M.tableCan(ctx, "plan", "add");
@@ -357,7 +358,7 @@
           : '<div><span>' + (toPlan > 0.005 ? "Still to plan" : "Covered") + '</span><b class="' + (toPlan > 0.005 ? "neg" : "pos") + '">' +
             (toPlan > 0.005 ? money(toPlan) : toPlan < -0.005 ? money(-toPlan) + " over" : "On target") + '</b></div>') + '</div>' +
       '<p class="hint" style="margin:8px 4px">' + (past ? "This month is over." :
-        "Still to plan = what’s left of this week’s target (including any past-due extra) + the coming weeks’ targets this month − chores planned from today on.") +
+        "Still to plan = what’s left of this week’s target (including any past due) + the coming weeks’ targets this month (including estimated past due) − chores planned from today on.") +
         ' Tap a planned chore to log it as done. Prices shown are today’s chore prices.' + (admin ? "" : " Chores can be planned for today or later.") + '</p>' +
       '<div class="card hk-days">' + list + '</div>';
     return { title: "Chore plan", back: true, html: html, keepScroll: true };
