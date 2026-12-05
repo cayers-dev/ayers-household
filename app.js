@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "73";
+  const APP_VERSION = "74";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -281,8 +281,8 @@
     }
   }
 
-  // The last Home data is kept on this device, so the app opens straight away and then
-  // updates itself quietly (it's cleared when you sign out).
+  // The last Home data is kept on this device for when the server can't be reached
+  // (it's cleared when you sign out).
   const BOOT_KEY = "hh_boot";
   function saveBoot(r) {
     try { localStorage.setItem(BOOT_KEY, JSON.stringify({ at: Date.now(), email: String(r.user.email || "").toLowerCase(), data: r })); } catch (e) { /* storage full or off */ }
@@ -391,23 +391,27 @@
     boot();
   }
 
+  // Opening the app: the loading screen stays up until Home has today's data, so an old Home
+  // never shows and then jumps. The copy kept on this device is only used when the server
+  // can't be reached.
   async function boot() {
-    // Open instantly from the last Home data on this device (same person), then update quietly.
     const jwt = !state.session && state.token ? parseJwt(state.token) : null;
-    const last = cachedBoot(jwt ? jwt.email : "");
-    if (last && (state.session || jwt)) {
-      state.booting = false;
-      state.me = last.user;
-      state.modules = last.modules || []; state.roles = last.roles || state.roles; state.roleCan = last.roleCan || {};
-      state.dueSoon = last.dueSoon || []; state.tasks = last.tasks || []; state.taskDays = last.taskDays || 7; state.admin = last.admin || null;
-      render();
-      refreshInBackground("Couldn’t reach the server — showing what was here last. Tap refresh to try again.").then(() => pullGoogleTasks());
-      return;
-    }
     state.booting = true;
     render();
     try { applyBootstrap(await api("bootstrap")); }
-    catch (err) { state.booting = false; handleError(err); return; }
+    catch (err) {
+      state.booting = false;
+      const last = ["AUTH", "NOT_ALLOWED", "SETUP"].indexOf(err.code) === -1 ? cachedBoot(jwt ? jwt.email : (state.me ? state.me.email : "")) : null;
+      if (last) {
+        state.me = last.user;
+        state.modules = last.modules || []; state.roles = last.roles || state.roles; state.roleCan = last.roleCan || {};
+        state.dueSoon = last.dueSoon || []; state.tasks = last.tasks || []; state.taskDays = last.taskDays || 7; state.admin = last.admin || null;
+        render();
+        toast("Couldn’t reach the server — showing what was here last. Tap refresh to try again.", true);
+        return;
+      }
+      handleError(err); return;
+    }
     state.booting = false;
     render();
     pullGoogleTasks();
@@ -441,9 +445,10 @@
     return '<a class="icon-btn mod-home-btn" data-act="mod-home" data-key="' + esc(key) + '" href="#/' + route.name + '" aria-label="' + esc(m.name) + ' home" title="' + esc(m.name) + ' home">' + moduleIcon(key) + '</a>';
   }
 
+  const SPLASH = '<div class="signin splash"><img src="icons/icon-192.png" alt=""><h1>Ayers Household</h1><div class="spinner"></div><p>Loading…</p></div>';
   function render() {
     if (state.booting) {
-      $("#app").innerHTML = '<div class="signin"><img src="icons/icon-192.png" alt=""><h1>Ayers Household</h1><div class="spinner"></div></div>';
+      $("#app").innerHTML = SPLASH;
       return;
     }
     if (!state.me) { renderSignIn(); return; }
@@ -1293,6 +1298,7 @@
   };
 
   // Reload when a newer version is published.
+  let reloading = false;
   async function checkForUpdate() {
     try {
       const res = await fetch("version.json?x=" + Date.now(), { cache: "no-store" });
@@ -1304,19 +1310,27 @@
       try { tried = sessionStorage.getItem("hh_reloaded_for") || ""; } catch (e) { /* ignore */ }
       if (tried === v) return;
       try { sessionStorage.setItem("hh_reloaded_for", v); } catch (e) { /* ignore */ }
+      reloading = true;
+      if (state.me && !state.booting) { state.booting = true; render(); }
       if (navigator.serviceWorker) { try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* ignore */ } }
       location.reload();
     } catch (e) { /* offline: try again later */ }
   }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
-  window.addEventListener("load", () => setTimeout(checkForUpdate, 1500));
+
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
   }
 
   try { state.token = localStorage.getItem(TOKEN_KEY); } catch (e) { state.token = null; }
   loadSession();
-  if (state.session || (state.token && tokenValid(state.token))) boot();
-  else { clearToken(); render(); }
+  // A newer version loads behind the loading screen first (waits at most 2 seconds), so the
+  // app doesn't open and then reload itself.
+  (async () => {
+    await Promise.race([checkForUpdate(), new Promise(r => setTimeout(r, 2000))]);
+    if (reloading) return;
+    if (state.session || (state.token && tokenValid(state.token))) boot();
+    else { clearToken(); render(); }
+  })();
   if (window.google && google.accounts && google.accounts.id) gisLoaded();
 })();
