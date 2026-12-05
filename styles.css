@@ -1414,3 +1414,8 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .vh-odo { display: flex; align-items: center; gap: 5px; color: var(--text); }
 .vh-odo svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
 .vh-odo b { font-weight: 600; }
+
+/* Tasks: "Show next N days" */
+.tk-daysbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+.tk-daysbar select { appearance: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; }
+.tk-daysbar .link-btn { margin-left: auto; }

@@ -9,7 +9,7 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const tk = { data: null, loading: false, error: "", showDone: false };
+  const tk = { data: null, loading: false, error: "", showDone: false, showLater: false };
   const WHO_KEY = "hh-tasks-who";
   const IC = {
     tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>'),
@@ -206,7 +206,9 @@
   }
 
   function viewList() {
-    const w = who(), today = D().today, week = M.isoDay(new Date(M.parseIso(today).getTime() + 7 * 86400000));
+    // "Show next N days" (each person's own, 7 to start): sets the "Next N days" group, the Home tile and My tasks.
+    const days = D().days || 7;
+    const w = who(), today = D().today, week = M.isoDay(new Date(M.parseIso(today).getTime() + days * 86400000));
     const all = rows("tasks");
     const mineOpen = all.filter(r => !isDone(r));
     const chip = (key, label, n) => '<button class="sh-chip' + (w === key ? " on" : "") + '" data-tk="who" data-who="' + esc(key) + '">' + esc(label) + (n !== undefined ? ' <span>' + n + '</span>' : "") + '</button>';
@@ -224,10 +226,16 @@
     const groups = [
       ["Overdue", open.filter(r => r["Due Date"] && r["Due Date"] < today)],
       ["Today", open.filter(r => r["Due Date"] === today)],
-      ["Next 7 days", open.filter(r => r["Due Date"] > today && r["Due Date"] <= week)],
-      ["Later", open.filter(r => r["Due Date"] > week)],
+      ["Next " + plural(days, "day"), open.filter(r => r["Due Date"] > today && r["Due Date"] <= week)],
       ["No date", open.filter(r => !r["Due Date"])]
     ].filter(g => g[1].length).map(g => [g[0], g[1].sort(sorter)]);
+    // Tasks due after the window stay out of the list until "Show later" is tapped.
+    const later = open.filter(r => r["Due Date"] > week).sort(sorter);
+    if (later.length && tk.showLater) groups.splice(groups.findIndex(g => g[0] === "No date") === -1 ? groups.length : groups.findIndex(g => g[0] === "No date"), 0, ["Later", later]);
+    const dayOpts = [1, 3, 7, 14, 30, 60, 90]; if (dayOpts.indexOf(days) === -1) { dayOpts.push(days); dayOpts.sort((a, b) => a - b); }
+    const daysBar = '<div class="tk-daysbar"><label for="tk_days">Show next</label><select id="tk_days" data-tk="days">' +
+      dayOpts.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + plural(n, "day") + '</option>').join("") + '</select>' +
+      (later.length ? '<button class="link-btn" data-tk="later">' + (tk.showLater ? "Hide later tasks" : "Show " + plural(later.length, "later task")) + '</button>' : "") + '</div>';
     const add = canAdd() && (w !== "shared" || seesAll()) && (w !== "all" && w !== "byme") ?
       '<div class="sh-add tk-add"><input id="tk_add" type="text" placeholder="Add a task" autocomplete="off" enterkeyhint="done" aria-label="Add a task">' +
         '<input id="tk_due" type="date" aria-label="Due date">' +
@@ -244,7 +252,7 @@
     const emptyMsg = w === "shared" ? "No household tasks." : "Nothing to do here.";
     const body = sch.opt.k !== "due" ? M.sortList({ key: "tasks:list", rows: open.concat(household.filter(h => open.indexOf(h) === -1)), rowHtml: taskRow, options: sortOpts, def: "due",
         tie: r => String(r["Due Date"] || "9999") + String(r["Due Time"] || "99") + r["Title"], empty: emptyMsg, noun: "task" })
-      : M.sortBar("tasks:list", sortOpts, sch) + (groups.length ? groups.map(g => '<div class="sh-group"><div class="sh-grouphead' + (g[0] === "Overdue" ? " tk-over" : "") + '">' + esc(g[0]) + '<span>' + g[1].length + '</span></div><div class="card list">' + g[1].map(taskRow).join("") + '</div></div>').join("")
+      : M.sortBar("tasks:list", sortOpts, sch) + daysBar + (groups.length ? groups.map(g => '<div class="sh-group"><div class="sh-grouphead' + (g[0] === "Overdue" ? " tk-over" : "") + '">' + esc(g[0]) + '<span>' + g[1].length + '</span></div><div class="card list">' + g[1].map(taskRow).join("") + '</div></div>').join("")
       : '<div class="card"><div class="empty">' + emptyMsg + '</div></div>');
     const doneHtml = '<label class="check tk-donetoggle"><input type="checkbox" data-tk="showdone"' + (tk.showDone ? " checked" : "") + '> Show completed (' + doneList.length + ')</label>' +
       (tk.showDone && doneList.length ? '<div class="card list">' + doneList.slice(0, 100).map(taskRow).join("") + '</div>' : "");
@@ -387,6 +395,7 @@
       case "add": quickAdd(); break;
       case "more": M.recordForm(ctx, "tasks", "", { title: "Add a task", prefill: Object.assign({ "Title": ($("#tk_add") || {}).value || "" }, ($("#tk_due") || {}).value ? { "Due Date": $("#tk_due").value } : {}) }); break;
       case "retry": tk.error = ""; C.render(); break;
+      case "later": tk.showLater = !tk.showLater; C.render(); break;
       case "g-connect": gConnect(); break;
       case "g-secret": gSecretForm(); break;
       case "g-settings": gSettings(); break;
@@ -397,6 +406,12 @@
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "tasks") return;
     if (t.matches("[data-tk='showdone']")) { tk.showDone = t.checked; C.render(); }
+    if (t.matches("[data-tk='days']")) {
+      const n = Number(t.value) || 7, was = D().days || 7;
+      D().days = n; C.render();
+      try { await C.api("tasks.setDays", { module: "tasks", days: n }); C.state.taskDays = n; C.state.homeStale = true; toast("Showing the next " + plural(n, "day")); }
+      catch (err) { D().days = was; C.render(); toast(err.message, true); }
+    }
     if (t.matches("[data-tk='status']")) {
       try { await ctx.save("modUpdate", { table: "tasks", id: t.dataset.id, values: { "Status": t.value } }, t.value === DONE ? "Done" : "Status: " + t.value); }
       catch (err) { toast(err.message, true); C.render(); }

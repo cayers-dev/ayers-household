@@ -296,6 +296,7 @@ function coreBootstrap_(user, fresh) {
    const extra = modHomeData_(user, out.user.dueSoonDays, modules, fresh);
    out.dueSoon = extra.dueSoon;
    out.tasks = extra.tasks;
+   out.taskDays = extra.taskDays || 7;
    out.modules.forEach(m => { if (extra.summaries[m.key]) m.summary = extra.summaries[m.key]; });
    if (user.admin) {
       out.admin = {

@@ -79,7 +79,8 @@ function tasksDef_() {
          gDefault:    { fn: tasksGDefault_, write: true },
          gSetSecret:  { fn: tasksGSetSecret_, write: true },
          gSync:       { fn: tasksGSync_, write: true },
-         pull:        { fn: tasksPull_, write: true }
+         pull:        { fn: tasksPull_, write: true },
+         setDays:     { fn: tasksSetDays_, write: true }
       }
    };
 }
@@ -224,8 +225,25 @@ function tasksLoad_(req, user) {
       lists: modRows_(def, "lists"),
       schema: modSchema_(def), caps: modCaps_(def, user), seesAll: tasksSeesAll_(user),
       users: users, google: gtStatus_(user, tasksSeesAll_(user) ? users : users.filter(u => u.id === user.id)),
-      today: vehToday_()
+      today: vehToday_(), days: tasksShowDays_(user.id)
    };
+}
+
+// "Show next N days" on Tasks (each person's own; 7 to start). Also used for the Home tile and My tasks.
+const TASKS_DAYS_DEFAULT = 7;
+function tasksShowDays_(userId) {
+   let v = null;
+   try { v = Number(PropertiesService.getScriptProperties().getProperty("TASKS_DAYS_" + userId)); } catch (e) { v = null; }
+   return v >= 1 && v <= 365 ? Math.round(v) : TASKS_DAYS_DEFAULT;
+}
+// req: { days } -> saves this person's window (1–365 days).
+function tasksSetDays_(req, user) {
+   const n = Math.round(Number(req.days));
+   if (!(n >= 1 && n <= 365)) throw coreError_("INVALID", "Pick between 1 and 365 days.");
+   PropertiesService.getScriptProperties().setProperty("TASKS_DAYS_" + user.id, String(n));
+   // Home's cached Tasks tile and list are worked out again.
+   const ssId = modSsId_("tasks"); if (ssId) CORE_TOUCHED[ssId] = true;
+   return { days: n };
 }
 
 // May this person tick this task done (or undone)? Its assignee (any role), anyone who can change it,
@@ -323,10 +341,12 @@ function tasksHome_(user) {
    if (!coreCan_(user, "tasks", "tasks", "view")) return out;
    const def = tasksDef_();
    modPrefetch_(def);
-   const today = vehToday_(), week = vehAddDays_(today, 7);
+   const days = tasksShowDays_(user.id);
+   const today = vehToday_(), week = vehAddDays_(today, days);
+   out.taskDays = days;
    const open = modRows_(def, "tasks").filter(r => r["Status"] !== TASKS_DONE && (r["Assigned To"] === user.id || !r["Assigned To"]));
    const rank = { "High": 0, "Normal": 1, "Low": 2 };
-   // Mine: due in the next 7 days (or overdue). Household: every open one, whatever its date.
+   // Mine: due in the next N days (or overdue). Household: every open one, whatever its date.
    out.tasks = open.filter(r => !r["Assigned To"] || (r["Due Date"] && r["Due Date"] <= week))
       .sort((a, b) => (!a["Assigned To"] - !b["Assigned To"]) || (rank[a["Priority"]] - rank[b["Priority"]]) ||
          String((a["Due Date"] || "9999") + (a["Due Time"] || "")).localeCompare(String((b["Due Date"] || "9999") + (b["Due Time"] || ""))))
@@ -338,7 +358,9 @@ function tasksHome_(user) {
       });
    const mine = open.filter(r => r["Assigned To"] === user.id);
    const overdue = mine.filter(r => r["Due Date"] && r["Due Date"] < today).length;
-   out.summary = mine.length ? mine.length + " open" + (overdue ? " · " + overdue + " overdue" : "") : "Nothing open";
+   const soon = mine.filter(r => r["Due Date"] && r["Due Date"] >= today && r["Due Date"] <= week).length;
+   // Home tile: due within the person's "next N days", then overdue.
+   out.summary = mine.length ? soon + " due in " + days + (days === 1 ? " day" : " days") + (overdue ? " · " + overdue + " overdue" : "") : "Nothing open";
    return out;
 }
 

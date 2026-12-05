@@ -624,6 +624,7 @@ function modHomeData_(user, days, visibleModules, fresh) {
       }
       (r.dueSoon || []).forEach(d => out.dueSoon.push(Object.assign({ module: m.name }, d)));
       (r.tasks || []).forEach(t => out.tasks.push(t));
+      if (r.taskDays) out.taskDays = r.taskDays;
       if (r.summary) out.summaries[m.key] = r.summary;
    });
    if (Object.keys(put).length) { try { cache.putAll(put, MOD_HOME_TTL); } catch (e) { /* ignore */ } }

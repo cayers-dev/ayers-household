@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "68";
+  const APP_VERSION = "69";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -305,6 +305,7 @@
     state.roleCan = r.roleCan || {};
     state.dueSoon = r.dueSoon || [];
     state.tasks = r.tasks || [];
+    state.taskDays = r.taskDays || 7;
     state.admin = r.admin || null;
   }
 
@@ -398,7 +399,7 @@
       state.booting = false;
       state.me = last.user;
       state.modules = last.modules || []; state.roles = last.roles || state.roles; state.roleCan = last.roleCan || {};
-      state.dueSoon = last.dueSoon || []; state.tasks = last.tasks || []; state.admin = last.admin || null;
+      state.dueSoon = last.dueSoon || []; state.tasks = last.tasks || []; state.taskDays = last.taskDays || 7; state.admin = last.admin || null;
       render();
       refreshInBackground("Couldn’t reach the server — showing what was here last. Tap refresh to try again.").then(() => pullGoogleTasks());
       return;
@@ -612,7 +613,7 @@
           '<a class="body" href="' + esc(t.href) + '"><div class="title">' + esc(t.title) + '</div>' +
           '<div class="sub' + (t.overdue ? " overdue" : "") + '">' + esc([taskWhen(t), t.priority === "High" ? "High priority" : "", t.steps ? t.stepsDone + " of " + t.steps + " steps" : "", t.shared ? "Household" : ""].filter(Boolean).join(" · ")) + '</div></a></div>').join("") + '</div>' +
           '<p class="hint"><a href="#/tasks">See all tasks</a></p>'
-      : '<div class="card"><div class="empty">' + (tasksOn ? 'Nothing due in the next 7 days. <a href="#/tasks">See all tasks</a>' : "Your task list shows here once the Tasks module is set up.") + '</div></div>';
+      : '<div class="card"><div class="empty">' + (tasksOn ? 'Nothing due in the next ' + plural(state.taskDays || 7, "day") + '. <a href="#/tasks">See all tasks</a>' : "Your task list shows here once the Tasks module is set up.") + '</div></div>';
     const tiles = state.modules.map(m => {
       const built = m.status === "Active" && MODULE_VIEWS[routeOf(m.key)];
       const info = m.status === "Off" ? "Off (admins only)" : !built ? "Coming soon" : (m.summary || (m.role === "Admin" ? "" : m.role));
@@ -620,7 +621,7 @@
     }).join("");
     const html =
       section("Due soon", dueHtml, dueHead) +
-      section("My tasks", tasksHtml) +
+      section("My tasks", tasksHtml, tasksOn ? '<a class="link-btn" href="#/tasks">Next ' + plural(state.taskDays || 7, "day") + '</a>' : "") +
       section("Modules", state.modules.length ? '<div class="home-grid">' + tiles + '</div>'
         : '<div class="card"><div class="empty">You don\'t have access to any modules yet. Ask Chris to set your permissions.</div></div>');
     return { title: "Ayers Household", html: html };
