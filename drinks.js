@@ -279,7 +279,7 @@
           name.addEventListener("input", () => showDr(false));
           name.addEventListener("focus", () => showDr(true));
           name.addEventListener("click", () => { if (sugg.hidden) showDr(true); });
-          form.addEventListener("pointerdown", ev => { if (!sugg.hidden && !name.contains(ev.target) && !sugg.contains(ev.target)) sugg.hidden = true; }, true);
+          form.addEventListener("click", ev => { if (!sugg.hidden && !name.contains(ev.target) && !sugg.contains(ev.target)) sugg.hidden = true; }, true);
           sugg.addEventListener("click", e => {
             const b = e.target.closest("[data-pick]"); if (b) { pick(b.dataset.pick); return; }
             if (e.target.closest("[data-newname]")) { sugg.hidden = true; }

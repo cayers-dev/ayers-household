@@ -753,7 +753,10 @@
       '<div class="field"><input type="text" data-j="Job Title" list="wk_titles" maxlength="120" placeholder="Job title" aria-label="Job title"' + (can("lists", "add", null, { "List": "Job Title" }) ? ' data-sg-add="job titles"' : "") + ' value="' + esc(v["Job Title"] || "") + '"></div>' +
       '<div class="wk-two"><div class="field"><label>Date applied</label><input type="date" data-j="Date Applied" max="' + esc(today()) + '" value="' + esc(v["Date Applied"] || today()) + '"></div>' +
       '<div class="field"><label>Status</label><select data-j="Status"' + addSt().attrs + '>' + listVals("Application Status").map(x => '<option' + (x === (v["Status"] || "Submitted") ? " selected" : "") + '>' + esc(x) + '</option>').join("") + addSt().opt + '</select></div></div>' +
-      '<details class="wk-jobmore"><summary>Applied through, posting #, link, pay…</summary>' +
+      // Pay and location: always showing.
+      '<div class="wk-two"><div class="field"><label>Pay</label><input type="text" data-j="Pay" maxlength="60" placeholder="$18/hr" value="' + esc(v["Pay"] || "") + '"></div>' +
+      '<div class="field"><label>Location</label><input type="text" data-j="Location" maxlength="80" value="' + esc(v["Location"] || "") + '"></div></div>' +
+      '<details class="wk-jobmore"><summary>Applied through, posting #, link, job type…</summary>' +
       '<div class="wk-two"><div class="field"><label>Applied through</label><select data-j="Applied Through">' + opt(listVals("Applied Through"), v["Applied Through"] || "") +
         (can("lists", "add", null, { "List": "Applied Through" }) ? '<option value="__newthrough__">＋ Add new…</option>' : "") + '</select>' +
         '<input type="text" data-j-new="Applied Through" maxlength="60" placeholder="New site or way" aria-label="New applied through" hidden></div>' +
@@ -761,8 +764,6 @@
       '<div class="wk-two"><div class="field"><label>Posting / job #</label><input type="text" data-j="Posting Number" maxlength="60"></div>' +
       '<div class="field"><label>Job type</label><select data-j="Job Type"' + addType.attrs + '>' + opt(types, v["Job Type"] || "") + addType.opt + '</select></div></div>' +
       '<div class="field"><label>Link to posting</label><input type="url" data-j="Link" placeholder="https://"></div>' +
-      '<div class="wk-two"><div class="field"><label>Location</label><input type="text" data-j="Location" maxlength="80"></div>' +
-      '<div class="field"><label>Pay</label><input type="text" data-j="Pay" maxlength="60" placeholder="$18/hr"></div></div>' +
       '<div class="wk-two"><div class="field"><label>Closing date</label><input type="date" data-j="Closing Date"></div>' +
       '<div class="field"><label>Resume version</label><input type="text" data-j="Resume Version" maxlength="60"></div></div>' +
       '<div class="field"><label class="check"><input type="checkbox" data-j="Cover Letter"> Sent a cover letter</label></div>' +
@@ -836,7 +837,7 @@
         ci.addEventListener("input", () => { companyId = ""; showAlready(); showCo(false); });
         ci.addEventListener("focus", () => showCo(true));
         ci.addEventListener("click", () => { if (sugg.hidden) { companyId = companyId && ci.value.trim().toLowerCase() === companyName(companyId).toLowerCase() ? "" : companyId; showCo(true); } });
-        form.addEventListener("pointerdown", ev => { if (!sugg.hidden && !ci.contains(ev.target) && !sugg.contains(ev.target)) sugg.hidden = true; }, true);
+        form.addEventListener("click", ev => { if (!sugg.hidden && !ci.contains(ev.target) && !sugg.contains(ev.target)) sugg.hidden = true; }, true);
         sugg.addEventListener("click", e => {
           const b = e.target.closest("[data-co]");
           if (b) { companyId = b.dataset.co; ci.value = companyName(companyId); }
