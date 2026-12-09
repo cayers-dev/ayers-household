@@ -132,8 +132,8 @@
       return ctx.refLabel(t, r);
     },
     singular: t => ({ bills: "bill", income: "income source", entries: "bill entry", deposits: "income entry", loans: "loan", loanpays: "loan payment",
-      accounts: "account", institutions: "institution", cards: "card", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
-    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] } }[t] || {}),
+      accounts: "account", institutions: "institution", cards: "card", limits: "limit change", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
+    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] } }[t] || {}),
     // A bill made by a loan or a goal: its amount and schedule come from there.
     hideField: (t, name, values, row) => (t === "bills" && row && ownedBy(row) && OWNED_FIELDS.indexOf(name) !== -1 && !(row["Pays Account ID"] && name === "Name")) ||
       (t === "bills" && name === "Pays Account ID" && !(row && row["Pays Account ID"])),
@@ -281,6 +281,7 @@
     reload: () => load(),
     // A new default amount: update the upcoming unpaid entries too?
     confirm: async q => {
+      if (q.kind === "finLimit") return limitWhy(q);
       if (q.kind !== "finAmount") return null;
       const a = await M.chooseSheet({
         title: "Update upcoming entries?",
@@ -291,6 +292,49 @@
       return a === null ? null : { updateFuture: a === "yes" };
     }
   };
+
+  // ------------------------------------------------------------------
+  // Credit limit history
+  // ------------------------------------------------------------------
+  const limitReasons = () => ((ctx.schema("limits") || { fields: [] }).fields.find(f => f.name === "Reason") || {}).options || [];
+  // A changed limit on the account: when and why (saved to the limit history). Cancel = don't save.
+  function limitWhy(q) {
+    return new Promise(resolve => {
+      let answered = false;
+      const up = q.from === null || q.to > q.from, today = M.isoDay(new Date());
+      const reasons = limitReasons().filter(r => r !== "Starting limit" && r !== "Account opened");
+      const pick = q.from === null ? "" : up ? "Requested increase" : "Decreased by issuer";
+      C.openSheet({
+        title: "Credit limit " + (q.from === null ? "set" : up ? "increased" : "decreased"),
+        submitLabel: "Save",
+        body: '<p class="confirm-msg">' + esc(q.name + ": " + (q.from === null ? "" : money(q.from) + " → ") + money(q.to)) + '</p>' +
+          '<div class="field"><label for="fl_date">Effective date <span class="req">*</span></label><input type="date" id="fl_date" name="date" value="' + today + '" max="' + today + '" required></div>' +
+          '<div class="field"><label for="fl_reason">Reason</label><select id="fl_reason" name="reason"><option value="">Choose…</option>' +
+            reasons.map(r => '<option' + (r === pick ? " selected" : "") + '>' + esc(r) + '</option>').join("") + '</select></div>' +
+          '<div class="field"><label for="fl_notes">Notes</label><input type="text" id="fl_notes" name="notes" placeholder="e.g. Called and asked; approved same day"></div>' +
+          '<p class="hint">Saved to this card’s credit limit history.</p>',
+        onClose: () => { if (!answered) resolve(null); },
+        onSubmit: async v => { answered = true; resolve({ limitChange: { date: v.date, reason: v.reason || "", notes: v.notes || "" } }); return true; }
+      });
+    });
+  }
+  // The account's limit history, newest first, with the change from the one before.
+  function limitHistoryHtml(a) {
+    const hist = rows("limits").filter(r => r["Account ID"] === a["Account ID"]).sort((x, y) => String(y["Date"]).localeCompare(String(x["Date"])) || String(y["Limit ID"]).localeCompare(String(x["Limit ID"])));
+    const k = "l:" + a["Account ID"];
+    const canAdd = can("limits", "add");
+    if (!hist.length && !canAdd) return "";
+    const rowHtml = r => {
+      const prev = r["Previous Limit"] === "" || r["Previous Limit"] === undefined ? null : Number(r["Previous Limit"]), now = Number(r["Credit Limit"]);
+      const ch = prev === null ? "" : now > prev ? '<span class="fin-lim-up">▲ ' + esc(money(now - prev)) + '</span>' : now < prev ? '<span class="fin-lim-down">▼ ' + esc(money(prev - now)) + '</span>' : '<span class="fin-lim-same">no change</span>';
+      return '<div class="fin-lim-row"' + (can("limits", "edit", r) ? ' role="button" tabindex="0" data-mod-edit="limits" data-id="' + esc(r["Limit ID"]) + '"' : "") + '>' +
+        '<div class="fin-lim-top"><b>' + esc(money(now)) + '</b>' + ch + '</div>' +
+        '<div class="sub">' + esc([day(r["Date"]), r["Reason"], r["Notes"]].filter(Boolean).join(" · ")) + '</div></div>';
+    };
+    return '<div class="fin-lim">' + (hist.length ? '<button type="button" class="fin-toggle' + (fin.open[k] ? " on" : "") + '" data-fin="toggle" data-key="' + esc(k) + '" aria-expanded="' + !!fin.open[k] + '"><span class="fin-chev">' + ICONS.next + '</span>Limit history · ' + plural(hist.length, "entry", "entries") + '</button>' : '<span class="sub">No limit history yet</span>') +
+      (canAdd ? '<button type="button" class="link-btn" data-fin="add-limit" data-id="' + esc(a["Account ID"]) + '">+ Limit change</button>' : "") +
+      (fin.open[k] && hist.length ? '<div class="fin-lim-list">' + hist.map(rowHtml).join("") + '</div>' : "") + '</div>';
+  }
 
   // ------------------------------------------------------------------
   // Marking paid / received (shows at once; the server confirms)
@@ -633,7 +677,8 @@
         '<div class="body"><div class="title" role="button" tabindex="0" data-mod-edit="accounts" data-id="' + esc(a["Account ID"]) + '">' + esc(a["Nickname"]) + '</div>' +
         (open(k) ? '<div class="sub">' + esc(sub) + '</div>' + (a["Balance"] !== "" && a["Balance"] !== undefined ? '<div class="sub">' + esc("Balance " + money(a["Balance"]) + (a["Balance Date"] ? " as of " + day(a["Balance Date"]) : "")) + '</div>' : "") +
           (a["Payment Bill"] === true && a["Bill ID"] && byId("bills", a["Bill ID"]) ? '<div class="sub">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(a["Bill ID"]) + '">' + esc(byId("bills", a["Bill ID"])["Name"]) + '</a>' +
-            esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") : "") +
+            esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") +
+          (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") : "") +
         toggle(k, cards.length ? plural(cards.length, "Card") + " Assigned" : "No cards assigned") + '</div>' +
         (act(a) ? "" : '<span class="pill">Off</span>') +
         (can("cards", "add") ? '<button class="link-btn" data-fin="add-card" data-id="' + esc(a["Account ID"]) + '">+ Card</button>' : "") + '</div>' +
@@ -992,6 +1037,12 @@
         else ["cash", "cards", "loans", "other"].forEach(k => { fin.balShut[k] = !d.open; });
         try { localStorage.setItem("hh_fin_balshut", JSON.stringify(fin.balShut)); } catch (e) { /* storage off */ }
         C.render(); break;
+      }
+      case "add-limit": {
+        const a = byId("accounts", d.id);
+        fin.open["l:" + d.id] = true;
+        M.recordForm(ctx, "limits", "", { prefill: { "Account ID": d.id, "Date": M.isoDay(new Date()) }, hide: ["Account ID", "Previous Limit"], title: "Limit change · " + ((a || {})["Nickname"] || "") });
+        break;
       }
       case "inst-all": rows("institutions").forEach(i => { fin.open["i:" + i["Institution ID"]] = !!d.open; }); C.render(); break;
       case "lk-clear": {

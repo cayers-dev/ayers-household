@@ -37,6 +37,7 @@ const FIN_KINDS = {
    bills:  { items: "bills",  entries: "entries",  id: "Bill ID",   paid: "Paid",     open: "Due" },
    income: { items: "income", entries: "deposits", id: "Income ID", paid: "Received", open: "Expected" }
 };
+const FIN_LIMIT_REASONS = ["Starting limit", "Account opened", "Requested increase", "Automatic increase", "Decreased by issuer", "Requested decrease", "Other"];
 const FIN_SCHEDULE_FIELDS = ["Frequency", "Every N Months", "Start Date", "Second Day", "End Date", "Skip Months"];
 const FIN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // "Jun, Dec" -> [6, 12]: months with no payment (e.g. pay 5 months, get 6 months of insurance).
@@ -177,6 +178,18 @@ function financialDef_() {
                { name: "Payment Paid From", type: "ref", ref: "accounts" },
                { name: "Payment Autopay", label: "Autopay", type: "bool" },
                { name: "Notes", type: "longtext", hint: "No full account numbers or passwords" }
+            ] },
+         // Credit limit history: one row per limit (when it changed, to what, why). The account's
+         // Credit Limit always follows the latest one; Previous Limit is filled in by the app.
+         limits: { tab: "Credit Limit History", label: "Credit Limit History", id: "Limit ID", prefix: "CLH-", kind: "record", area: "accounts",
+            title: (r, def) => { const a = vehFind_(def, "accounts", r["Account ID"]); return (a ? a["Nickname"] : r["Account ID"]) + " limit " + vehNiceDate_(finIso_(r["Date"])); },
+            fields: [
+               { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
+               { name: "Date", label: "Effective date", type: "date", required: true },
+               { name: "Credit Limit", label: "New limit", type: "money", required: true },
+               { name: "Previous Limit", type: "money", readOnly: true, hint: "Filled in by the app" },
+               { name: "Reason", type: "choice", options: FIN_LIMIT_REASONS, addTo: "Limit Change Reason" },
+               { name: "Notes", type: "text" }
             ] },
          cards: { tab: "Cards", label: "Cards", id: "Card ID", prefix: "CRD-", kind: "list", area: "accounts",
             unique: ["Account ID", "Last 4", "Cardholder"], title: r => (r["Network"] ? r["Network"] + " " : "") + "••" + r["Last 4"],
@@ -602,6 +615,17 @@ function finBeforeSave_(tableKey, values, before, user, req) {
          if (b && !("Payment Autopay" in values) && !(before || {})["Payment Autopay"]) values["Payment Autopay"] = b["Autopay"] === true;
          if (b && !m2["Payment Due Day"]) values["Payment Due Day"] = +finIso_(b["Start Date"]).slice(8, 10) || "";
       }
+      // A changed credit limit asks when and why (it goes in the limit history).
+      if (before && "Credit Limit" in values && finLimitNum_(values["Credit Limit"]) !== finLimitNum_(before["Credit Limit"]) && finLimitNum_(values["Credit Limit"]) !== null && req && !req._finLimitSync) {
+         if (req.limitChange === undefined) throw coreError_("CONFIRM", "When and why did the limit change?", {
+            confirm: { kind: "finLimit", name: before["Nickname"], from: finLimitNum_(before["Credit Limit"]), to: finLimitNum_(values["Credit Limit"]) } });
+         const lc = req.limitChange || {};
+         if (lc.date && !/^\d{4}-\d{2}-\d{2}$/.test(String(lc.date))) throw coreError_("INVALID", "Pick the date the limit changed.");
+         const latest = modRows_(def, "limits").filter(r => r["Account ID"] === before["Account ID"]).map(r => finIso_(r["Date"])).sort().pop();
+         if (lc.date && latest && lc.date < latest) throw coreError_("INVALID", "That date is before the latest limit change (" + vehNiceDate_(latest) + "). To record an older change, use + Limit change on the account’s limit history.");
+         req._finLimit = { date: lc.date || vehToday_(), reason: String(lc.reason || "").slice(0, 100), notes: String(lc.notes || "").slice(0, 500), from: finLimitNum_(before["Credit Limit"]) };
+      }
+      if (!before && req && finLimitNum_(values["Credit Limit"]) !== null) req._finLimit = { date: vehToday_(), reason: "Account opened", notes: "", from: null };
       const m = Object.assign({}, before || {}, values);
       if (m["Payment Bill"] === true) {
          if (!(Number(m["Payment Due Day"]) >= 1)) throw coreError_("INVALID", "Payment bill: enter the Payment Due Day.");
@@ -650,6 +674,53 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
    if (tableKey === "loans") finLoanBill_(def, id, user);
    if (tableKey === "plans") finPlanBill_(def, id, user);
    if (tableKey === "accounts" && FIN_ACCOUNT_BILL_FIELDS.some(n => n in values)) finAccountBill_(def, id, user);
+   if (tableKey === "accounts" && req && req._finLimit) {
+      const L = req._finLimit;
+      // No history yet: the old limit goes in first, so the change shows what it was.
+      if (L.from !== null && !modRows_(def, "limits").some(r => r["Account ID"] === id))
+         modInsert_(def, "limits", { "Account ID": id, "Date": coreDate_(L.date), "Credit Limit": L.from, "Reason": "Starting limit", "Notes": "Limit before this change" }, user);
+      modForget_(def, "limits");
+      modInsert_(def, "limits", { "Account ID": id, "Date": coreDate_(L.date), "Credit Limit": finLimitNum_(values["Credit Limit"]), "Reason": L.reason, "Notes": L.notes }, user);
+      finLimitSync_(def, id, user);
+   }
+   if (tableKey === "limits") {
+      modForget_(def, "limits");
+      const r = modRows_(def, "limits", true).find(x => x["Limit ID"] === id);
+      if (r) finLimitSync_(def, r["Account ID"], user);
+      if (before && before["Account ID"] && r && before["Account ID"] !== r["Account ID"]) finLimitSync_(def, before["Account ID"], user);
+   }
+}
+
+// ---------- Credit limit history ----------
+const finLimitNum_ = v => v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : finRound_(v);
+// The account's history in order (oldest first): fills in each Previous Limit, and sets the account's
+// Credit Limit to the latest one (no history left: the account keeps its limit).
+function finLimitSync_(def, accountId, user) {
+   modForget_(def, "limits"); modForget_(def, "accounts");
+   const hist = modRows_(def, "limits").filter(r => r["Account ID"] === accountId)
+      .sort((a, b) => finIso_(a["Date"]).localeCompare(finIso_(b["Date"])) || a._row - b._row);
+   const sheet = modSheet_(def, def.tables.limits);
+   let prev = "";
+   hist.forEach(r => {
+      const want = prev === "" ? "" : prev;
+      if (finLimitNum_(r["Previous Limit"]) !== finLimitNum_(want)) coreWriteChanges_(sheet, r._row, r, { "Previous Limit": want });
+      prev = finLimitNum_(r["Credit Limit"]);
+   });
+   if (!hist.length) return;
+   const a = modRows_(def, "accounts", true).find(x => x["Account ID"] === accountId);
+   if (a && finLimitNum_(a["Credit Limit"]) !== prev) coreWriteChanges_(modSheet_(def, def.tables.accounts), a._row, a, { "Credit Limit": prev });
+   modForget_(def, "limits"); modForget_(def, "accounts");
+}
+// Setup: a card with a limit and no history gets a "Starting limit" entry (today), so past limits
+// added later never replace the current one.
+function finLimitSeed_(def, owner) {
+   const have = {}; modRows_(def, "limits").forEach(r => have[r["Account ID"]] = true);
+   let n = 0;
+   modRows_(def, "accounts").filter(a => !have[a["Account ID"]] && finLimitNum_(a["Credit Limit"]) !== null).forEach(a => {
+      modInsert_(def, "limits", { "Account ID": a["Account ID"], "Date": coreDate_(vehToday_()), "Credit Limit": finLimitNum_(a["Credit Limit"]), "Reason": "Starting limit", "Notes": "Limit when the history started" }, owner);
+      n++;
+   });
+   return "Credit limit history started: " + n;
 }
 
 function finAfterDelete_(tableKey, row, user) {
@@ -668,6 +739,7 @@ function finAfterDelete_(tableKey, row, user) {
       const bill = modRows_(def, "bills").find(b => b["Bill ID"] === row["Bill ID"]);
       if (bill) finRetireBill_(def, bill, user);
    }
+   if (tableKey === "limits" && row["Account ID"]) finLimitSync_(def, row["Account ID"], user);
    if (tableKey === "options") {
       modRows_(def, "optlines").filter(l => l["Option ID"] === row["Option ID"]).sort((a, b) => b._row - a._row)
          .forEach(l => modRemoveRow_(def, "optlines", l));
@@ -1025,7 +1097,7 @@ function finLoad_(req, user) {
       schema: modSchema_(def), caps: modCaps_(def, user), today: today, days: finDays_(user),
       users: coreGetUsers_().map(u => ({ id: u.id, name: u.name })),
       lists: modRows_(def, "lists"),
-      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], loans: [], loanpays: [], loanStatus: {},
+      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], limits: [], loans: [], loanpays: [], loanStatus: {},
       plans: [], options: [], optlines: [], planStatus: {}, report: null, vehicles: [], hockey: null,
       lookup: canLookup ? finLookupIndex_(def) : null,
       paidFromKinds: finPaidFromKinds_(),
@@ -1033,7 +1105,7 @@ function finLoad_(req, user) {
    };
    if (see("bills")) { out.bills = modRows_(def, "bills"); out.entries = modRows_(def, "entries"); }
    if (see("income")) { out.income = modRows_(def, "income"); out.deposits = modRows_(def, "deposits"); }
-   if (see("accounts")) { out.accounts = modRows_(def, "accounts"); out.institutions = modRows_(def, "institutions"); out.cards = modRows_(def, "cards"); }
+   if (see("accounts")) { out.accounts = modRows_(def, "accounts"); out.institutions = modRows_(def, "institutions"); out.cards = modRows_(def, "cards"); try { out.limits = modRows_(def, "limits"); } catch (e) { out.limits = []; } }
    else if (see("bills") || see("income") || see("loans") || see("plans")) {
       // Names only, for the Paid From / Card / Lender dropdowns.
       out.accounts = modRows_(def, "accounts").map(a => ({ "Account ID": a["Account ID"], "Nickname": a["Nickname"], "Kind": a["Kind"], "Institution ID": a["Institution ID"], "Active": a["Active"] }));
@@ -1296,6 +1368,7 @@ function financialSetup() {
    if (lists.length) modBulkInsert_(def, "lists", lists, owner);
    out.push("List values added: " + lists.length);
    out.push(financialUpgrade_(def, owner));
+   out.push(finLimitSeed_(def, owner));
    // Last 4 columns as plain text, so leading zeros stay (0123, not 123).
    modTextColumn_(def, "cards", "Last 4"); modTextColumn_(def, "accounts", "Account Last 4");
    out.push("Last 4 columns are plain text");

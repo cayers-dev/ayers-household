@@ -1456,3 +1456,17 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .fin-bal-avail span { color: var(--muted); }
 .fin-list-title { margin-top: 18px; }
 @media (prefers-color-scheme: dark) { .fin-stale { color: #ffb366; } }
+
+/* Accounts: credit limit history */
+.fin-lim { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; }
+.fin-lim > .link-btn { padding: 0; font-size: 14px; }
+.fin-lim-list { flex-basis: 100%; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 4px; }
+.fin-lim-row { padding: 8px 12px; }
+.fin-lim-row + .fin-lim-row { border-top: 1px solid var(--border); }
+.fin-lim-row[role="button"] { cursor: pointer; }
+.fin-lim-row[role="button"]:active { background: var(--surface-2); }
+.fin-lim-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.fin-lim-up { color: var(--ok); font-size: 13px; font-weight: 600; }
+.fin-lim-down { color: var(--danger); font-size: 13px; font-weight: 600; }
+.fin-lim-same { color: var(--muted); font-size: 13px; }
+.fin-lim-row .sub { color: var(--muted); font-size: 13px; white-space: normal; }
