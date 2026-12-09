@@ -161,7 +161,8 @@
         // already belong to a loan, a goal or another account.
         const billSel = form.querySelector('select[name="Bill ID"]'), me = row ? row["Account ID"] : "";
         if (billSel) $$("option", billSel).forEach(o => {
-          if (!o.value || o.value === "__new__") { if (o.value === "__new__") o.remove(); return; }
+          if (!o.value) { o.textContent = "＋ New bill from this account"; return; }
+          if (o.value === "__new__") { o.remove(); return; }
           const b = byId("bills", o.value);
           if (b && (b["Loan ID"] || rows("plans").some(p => p["Bill ID"] === b["Bill ID"]) || (b["Pays Account ID"] && b["Pays Account ID"] !== me))) o.remove();
         });
@@ -171,7 +172,23 @@
           ["Statement Day", "APR"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = !(k === "Credit Card" || k === "Loan"); });
           const due = fieldOf("Payment Due Day"); if (due) due.hidden = !(k === "Credit Card" || k === "Loan" || pb);
           ["Bill ID", "Payment Amount", "Payment Paid From", "Payment Autopay"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = !pb; });
+          // New bill: shows what will be made from this account's details.
+          const bf = fieldOf("Bill ID");
+          if (bf) {
+            let pv = bf.querySelector(".fin-billpv");
+            if (!pv) { bf.insertAdjacentHTML("beforeend", '<p class="hint fin-billpv"></p>'); pv = bf.querySelector(".fin-billpv"); }
+            const v = n => (form.querySelector('[name="' + n + '"]') || {}).value || "";
+            const nick = v("Nickname").trim(), amt = Number(v("Payment Amount")), day = Number(v("Payment Due Day"));
+            const from = byId("accounts", v("Payment Paid From")), auto = (form.querySelector('[name="Payment Autopay"]') || {}).checked;
+            const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+            const isNew = pb && billSel && !billSel.value;
+            pv.hidden = !isNew;
+            if (isNew) pv.innerHTML = "New bill: <b>" + esc((nick || "This account") + " payment") + "</b> · " +
+              (amt > 0 ? esc(money(amt)) : "amount needed") + " monthly · " + (day >= 1 && day <= 31 ? "due the " + ord(Math.round(day)) : "due day needed") +
+              (from ? " · from " + esc(from["Nickname"]) : "") + (auto ? " · autopay" : "") + ". You can change it on the bill afterwards.";
+          }
         };
+        form.addEventListener("input", sync);
         if (billSel) billSel.addEventListener("change", () => { const cb = form.querySelector('[name="Payment Bill"]'); if (billSel.value && cb) cb.checked = true; sync(); });
         form.addEventListener("change", sync); sync();
       }
