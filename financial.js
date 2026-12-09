@@ -10,7 +10,7 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {} };
+  const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     bill: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
@@ -639,11 +639,65 @@
         (can("cards", "add") ? '<button class="link-btn" data-fin="add-card" data-id="' + esc(a["Account ID"]) + '">+ Card</button>' : "") + '</div>' +
         (cards.length && open(k) ? '<div class="fin-cards">' + cards.map(cardRow).join("") + '</div>' : "") + '</div>';
     };
+    // Balances quick view: active accounts grouped (cash, cards, loans, other) with totals and
+    // available credit. Groups start open; each collapses on its own, or all at once (remembered).
+    const balancesHtml = (() => {
+      const accts = rows("accounts").filter(act);
+      if (!accts.length) return "";
+      const has = a => a["Balance"] !== "" && a["Balance"] !== undefined && a["Balance"] !== null;
+      const bal = a => has(a) ? Number(a["Balance"]) || 0 : 0;
+      const stale = a => !has(a) || !a["Balance Date"] || (Date.now() - new Date(String(a["Balance Date"]).slice(0, 10) + "T12:00:00").getTime()) > 30 * 86400000;
+      const groups = [
+        { k: "cash", label: "Checking & savings", rs: accts.filter(a => a["Kind"] === "Checking" || a["Kind"] === "Savings") },
+        { k: "cards", label: "Credit cards", rs: accts.filter(a => a["Kind"] === "Credit Card") },
+        { k: "loans", label: "Loans", rs: accts.filter(a => a["Kind"] === "Loan") },
+        { k: "other", label: "Retirement & other", rs: accts.filter(a => ["Checking", "Savings", "Credit Card", "Loan"].indexOf(a["Kind"]) === -1) }
+      ].filter(g => g.rs.length);
+      groups.forEach(g => g.rs.sort((a, b) => String(a["Nickname"]).localeCompare(String(b["Nickname"]))));
+      const sum = rs => rs.reduce((x, a) => x + bal(a), 0);
+      const cards = (groups.find(g => g.k === "cards") || { rs: [] }).rs, limited = cards.filter(a => Number(a["Credit Limit"]) > 0);
+      const limit = limited.reduce((x, a) => x + Number(a["Credit Limit"]), 0), avail = limited.reduce((x, a) => x + Number(a["Credit Limit"]) - bal(a), 0);
+      const pct = (used, of) => of > 0 ? Math.max(0, Math.round(used / of * 100)) : 0;
+      const g = k => groups.find(x => x.k === k);
+      const tile = (label, value, cls, note) => '<div class="fin-bal-tile"><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : "") + '>' + value + '</b><em>' + note + '</em></div>';
+      const tiles = [];
+      if (g("cash")) tiles.push(tile("Cash", money(sum(g("cash").rs)), "pos", "Checking + savings"));
+      if (cards.length) tiles.push(tile("Owed on cards", money(sum(cards)), sum(cards) > 0.005 ? "neg" : "", plural(cards.length, "card")));
+      if (limited.length) tiles.push(tile("Available credit", money(avail), "", pct(limit - avail, limit) + "% used of " + money(limit)));
+      if (g("loans")) tiles.push(tile("Owed on loans", money(sum(g("loans").rs)), sum(g("loans").rs) > 0.005 ? "neg" : "", plural(g("loans").rs.length, "loan")));
+      const short = d => { const iso = String(d || "").slice(0, 10); return iso && iso.slice(0, 4) === String(new Date().getFullYear()) ? M.fmtDay(iso, { weekday: undefined }) : day(iso); };
+      const asOf = a => !has(a) ? '<span class="fin-stale">No balance yet</span>' : stale(a) ? '<span class="fin-stale">as of ' + esc(short(a["Balance Date"]) || "?") + ' · update</span>' : "as of " + esc(short(a["Balance Date"]));
+      const editAttrs = a => can("accounts", "edit") ? ' role="button" tabindex="0" data-mod-edit="accounts" data-id="' + esc(a["Account ID"]) + '"' : "";
+      const subOf = a => [esc(a["Kind"]), a["Account Last 4"] ? esc("••" + a["Account Last 4"]) : "", asOf(a), a["Payment Due Day"] ? esc("due the " + ord(Number(a["Payment Due Day"]))) : ""].filter(Boolean).join(" · ");
+      const rowHtml = (a, k) => {
+        const owe = k === "cards" || k === "loans";
+        const amt = '<b class="fin-bal-amt' + (owe && bal(a) > 0.005 ? " neg" : "") + '">' + (has(a) ? money(bal(a)) : "—") + '</b>';
+        if (k === "cards" && Number(a["Credit Limit"]) > 0) {
+          const lim = Number(a["Credit Limit"]), used = pct(bal(a), lim);
+          return '<div class="fin-bal-row is-card"' + editAttrs(a) + '><div class="fin-bal-top"><div class="title">' + esc(a["Nickname"]) + '</div>' + amt + '</div><div class="sub">' + subOf(a) + '</div>' +
+            '<div class="fin-bal-bar" aria-hidden="true"><i style="width:' + Math.min(100, used) + '%"></i></div>' +
+            '<div class="fin-bal-avail"><span>' + used + '% used of ' + money(lim) + '</span><b>' + money(lim - bal(a)) + ' available</b></div></div>';
+        }
+        return '<div class="fin-bal-row"' + editAttrs(a) + '><div class="fin-bal-top"><div class="title">' + esc(a["Nickname"]) + '</div>' + amt + '</div><div class="sub">' + subOf(a) + '</div></div>';
+      };
+      const allShut = groups.every(x => fin.balShut[x.k]);
+      const groupHtml = x => {
+        const shut = !!fin.balShut[x.k];
+        const right = x.k === "cards" && limited.length ? money(avail) + " available" : x.k === "loans" ? money(sum(x.rs)) + " owed" : money(sum(x.rs));
+        return '<div class="card list fin-bal-group"><button type="button" class="fin-bal-head" data-fin="bal-toggle" data-key="' + x.k + '" aria-expanded="' + !shut + '">' +
+          '<span class="fin-chev' + (shut ? "" : " on") + '">' + ICONS.next + '</span><span class="fin-bal-label">' + esc(x.label) + ' <em>' + x.rs.length + '</em></span><span class="fin-bal-sum">' + esc(right) + '</span></button>' +
+          (shut ? "" : x.rs.map(a => rowHtml(a, x.k)).join("")) + '</div>';
+      };
+      return '<div class="section-head fin-bal-headrow"><h3>Balances</h3><button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
+        (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") +
+        '<p class="hint">Balances are typed in by hand' + (can("accounts", "edit") ? " — tap an account to update it" : "") + '. Ones older than 30 days show in orange. Accounts turned off aren’t counted.</p>';
+    })();
     // Sort / group: by institution (the tree), or every account by kind, owner, name or balance.
     const sortOpts = [{ k: "institution", label: "Institution" }, { k: "kind", label: "Account kind", group: a => a["Kind"] },
       { k: "owner", label: "Owner", group: a => String(a["Owners"] || "").split(",").filter(Boolean).map(id => M.userName(ctx, id)).join(", ") || "(no owner)" },
       { k: "name", label: "Account name", value: a => a["Nickname"] }, { k: "balance", label: "Balance", value: a => a["Balance"] === "" ? "" : Number(a["Balance"]), dir: "desc" }];
     const sch = M.sortChoice("financial:accounts", sortOpts, "institution");
+    const listHeader = balancesHtml ? '<div class="section-head fin-list-title"><h3>All accounts</h3></div>' : "";
     const addBtn = can("institutions", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-mod-add="institutions">' + ICONS.plus + 'Add institution</button></div>' : "";
     if (sch.opt.k !== "institution") {
       const balSum = rs => { const b = rs.filter(a => a["Balance"] !== "" && a["Balance"] !== undefined); return b.length ? money(b.reduce((x, a) => x + Number(a["Balance"]), 0)) + " balance" : ""; };
@@ -651,9 +705,12 @@
         first: (a, b) => act(b) - act(a), subtotal: balSum, empty: "No accounts yet.",
         rowHtml: a => acctRow(a) + '<div class="fin-acct-inst">' + esc(instName(a["Institution ID"])) + '</div>', wrap: inner => '<div class="card list fin-inst">' + inner + '</div>' }) +
         '<p class="hint">Cards keep only their last 4 digits; accounts keep their last 4, plus a suffix when two share it (1234 S:00). No passwords or expiration dates.</p>';
-      return { title: "Accounts", back: true, html: (lookupOn() ? lookupBox(false) : "") + listHtml };
+      return { title: "Accounts", back: true, html: (lookupOn() ? lookupBox(false) : "") + balancesHtml + listHeader + listHtml };
     }
+    const instIds = rows("institutions").filter(i => rows("accounts").some(a => a["Institution ID"] === i["Institution ID"])).map(i => i["Institution ID"]);
+    const instAllOpen = instIds.length && instIds.every(id => fin.open["i:" + id]);
     const html = addBtn + M.sortBar("financial:accounts", sortOpts, sch) +
+      (instIds.length ? '<div class="fin-bal-headrow fin-inst-all"><span></span><button type="button" class="link-btn" data-fin="inst-all" data-open="' + (instAllOpen ? "" : "1") + '">' + (instAllOpen ? "Collapse all" : "Expand all") + '</button></div>' : "") +
       (insts.map(i => {
         const accts = rows("accounts").filter(a => a["Institution ID"] === i["Institution ID"]).sort((a, b) => (act(b) - act(a)) || String(a["Nickname"]).localeCompare(String(b["Nickname"])));
         const k = "i:" + i["Institution ID"];
@@ -664,7 +721,7 @@
         return '<div class="card list fin-inst' + (act(i) ? "" : " dim") + '">' + head + (open(k) ? accts.map(acctRow).join("") : "") + '</div>';
       }).join("") || '<div class="card"><div class="empty">No institutions yet. Add a bank, credit union or card issuer first, then its accounts.</div></div>') +
       '<p class="hint">Cards keep only their last 4 digits; accounts keep their last 4, plus a suffix when two share it (1234 S:00). No passwords or expiration dates.</p>';
-    return { title: "Accounts", back: true, html: (lookupOn() ? lookupBox(false) : "") + html };
+    return { title: "Accounts", back: true, html: (lookupOn() ? lookupBox(false) : "") + balancesHtml + listHeader + html };
   }
 
   function viewPlans() {
@@ -930,6 +987,13 @@
       case "retry": fin.error = ""; C.render(); break;
       case "mview": fin.monthView = Number(d.v) || 0; C.render(); break;
       case "toggle": fin.open[d.key] = !fin.open[d.key]; C.render(); break;
+      case "bal-toggle": case "bal-all": {
+        if (d.fin === "bal-toggle") fin.balShut[d.key] = !fin.balShut[d.key];
+        else ["cash", "cards", "loans", "other"].forEach(k => { fin.balShut[k] = !d.open; });
+        try { localStorage.setItem("hh_fin_balshut", JSON.stringify(fin.balShut)); } catch (e) { /* storage off */ }
+        C.render(); break;
+      }
+      case "inst-all": rows("institutions").forEach(i => { fin.open["i:" + i["Institution ID"]] = !!d.open; }); C.render(); break;
       case "lk-clear": {
         const box = el.closest(".fin-lookup"), i = box.querySelector("[data-fin-lookup]");
         i.value = ""; fin.lk = ""; el.hidden = true; box.querySelector(".fin-lk-out").innerHTML = box.classList.contains("big") ? lookupResults("") : ""; i.focus();
