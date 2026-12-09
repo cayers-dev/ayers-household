@@ -1,6 +1,6 @@
 // Ayers Household service worker: caches the app shell so it opens fast.
 // Data always comes live from the server and is never cached here.
-const V = "79";
+const V = "80";
 const CACHE = "hh-shell-v" + V;
 // Files the page loads with ?v=<version> never change under that address, so they're served
 // straight from this cache (no network round trip each time the app opens).

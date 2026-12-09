@@ -191,13 +191,13 @@ function financialDef_() {
                { name: "Reason", type: "choice", options: FIN_LIMIT_REASONS, addTo: "Limit Change Reason" },
                { name: "Notes", type: "text" }
             ] },
-         // Promotional purchases on a credit card (0% APR, deferred interest, balance transfer, reduced APR).
+         // Promotional purchases on a credit account (0% APR, deferred interest, balance transfer, reduced APR).
          // What's left = the statement balance typed in (less payments logged after it), else the
          // original amount less every payment logged. Status works itself out unless set by hand.
          promos: { tab: "Promotional Purchases", label: "Promotional Purchases", id: "Promo ID", prefix: "PRO-", kind: "record", area: "accounts",
             title: r => r["Description"],
             fields: [
-               { name: "Account ID", label: "Card", type: "ref", ref: "accounts", required: true },
+               { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
                { name: "Description", type: "text", required: true, hint: "e.g. Couch, Balance transfer from Discover" },
                { name: "Merchant", type: "text" },
                { name: "Promo Type", type: "choice", options: ["0% APR", "Deferred interest", "Balance transfer", "Reduced APR"], required: true, default: "0% APR",

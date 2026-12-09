@@ -676,7 +676,7 @@
       '<div class="sub' + (s.status === "Expired" || (s.daysLeft !== null && s.daysLeft <= 30 && s.status === "Active") ? " fin-stale" : "") + '">' + esc(promoSub(p)) + '</div></div>' +
       '<div class="fin-promo-amt"><b>' + esc(money(s.remaining)) + '</b>' + promoPill(s.status) + '</div></a>';
   }
-  // A card's promos (open ones first), with + Promo.
+  // An account's promos (open ones first), with + Promo.
   function promosHtml(a) {
     const list = rows("promos").filter(p => p["Account ID"] === a["Account ID"]).sort((x, y) => (promoOpen(y) - promoOpen(x)) || String(x["Promo End Date"]).localeCompare(String(y["Promo End Date"])));
     const canAdd = can("promos", "add");
@@ -701,7 +701,7 @@
       (plan ? '<div class="meta"><b>' + esc(plan) + '</b></div>' : "") + warn +
       '<div class="actions">' + (can("promopays", "add") && promoOpen(p) ? '<button class="btn primary" data-fin="add-promopay" data-id="' + esc(id) + '">' + ICONS.plus + 'Log payment</button>' : "") +
         (can("promos", "edit", p) ? '<button class="btn" data-fin="promo-balance" data-id="' + esc(id) + '">Update balance</button><button class="btn" data-mod-edit="promos" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>' +
-      kv([["Card", a ? a["Nickname"] : ""], ["Merchant", p["Merchant"]], ["Purchase date", day(p["Purchase Date"])], ["Original amount", money(p["Original Amount"])],
+      kv([["Account", a ? a["Nickname"] : ""], ["Merchant", p["Merchant"]], ["Purchase date", day(p["Purchase Date"])], ["Original amount", money(p["Original Amount"])],
         ["Promo APR", p["Promo APR"] !== "" && p["Promo APR"] !== undefined ? p["Promo APR"] + "%" : ""], ["Promo ends", day(p["Promo End Date"]) + (s.status === "Active" && s.daysLeft !== null ? " (" + plural(s.daysLeft, "day") + ")" : "")],
         ["APR after", p["Regular APR"] !== "" && p["Regular APR"] !== undefined ? p["Regular APR"] + "%" : ""], ["Fee", s.fee ? money(s.fee) + " (" + p["Fee Percent"] + "%)" : ""],
         ["Status", p["Status"] && p["Status"] !== "Auto" ? s.status + " (set by hand)" : s.status], ["Notes", p["Notes"]]]) +
@@ -733,7 +733,7 @@
           (a["Payment Bill"] === true && a["Bill ID"] && byId("bills", a["Bill ID"]) ? '<div class="sub">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(a["Bill ID"]) + '">' + esc(byId("bills", a["Bill ID"])["Name"]) + '</a>' +
             esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") +
           (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") +
-          (a["Kind"] === "Credit Card" || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") : "") +
+          (["Credit Card", "Loan", "Other"].indexOf(a["Kind"]) !== -1 || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") : "") +
         toggle(k, cards.length ? plural(cards.length, "Card") + " Assigned" : "No cards assigned") + '</div>' +
         (act(a) ? "" : '<span class="pill">Off</span>') +
         (can("cards", "add") ? '<button class="link-btn" data-fin="add-card" data-id="' + esc(a["Account ID"]) + '">+ Card</button>' : "") + '</div>' +
