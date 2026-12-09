@@ -1096,12 +1096,28 @@
     switch (d.fin) {
       case "retry": fin.error = ""; C.render(); break;
       case "mview": fin.monthView = Number(d.v) || 0; C.render(); break;
-      case "toggle": fin.open[d.key] = !fin.open[d.key]; C.render(); break;
+      case "toggle": {
+        fin.open[d.key] = !fin.open[d.key]; C.render();
+        if (fin.open[d.key]) {
+          // The first line that just appeared: an institution's first account, an account's first card,
+          // or the first entry of a limit history / promotions list.
+          const t = document.querySelector('[data-fin="toggle"][data-key="' + CSS.escape(d.key) + '"]');
+          const box = t && (t.closest(".fin-lim") || t.closest(".fin-acct") || t.closest(".fin-inst"));
+          const first = box && (box.classList.contains("fin-lim") ? box.querySelector(".fin-lim-list > *") : box.classList.contains("fin-acct") ? box.querySelector(".fin-cards > *") || t : box.querySelector(".fin-acct"));
+          C.reveal(first, t);
+        }
+        break;
+      }
       case "bal-toggle": case "bal-all": {
         if (d.fin === "bal-toggle") fin.balShut[d.key] = !fin.balShut[d.key];
         else ["cash", "cards", "loans", "other", "promos"].forEach(k => { fin.balShut[k] = !d.open; });
         try { localStorage.setItem("hh_fin_balshut", JSON.stringify(fin.balShut)); } catch (e) { /* storage off */ }
-        C.render(); break;
+        C.render();
+        if (d.fin === "bal-toggle" && !fin.balShut[d.key]) {
+          const h = document.querySelector('[data-fin="bal-toggle"][data-key="' + CSS.escape(d.key) + '"]');
+          C.reveal(h && h.nextElementSibling, h);
+        }
+        break;
       }
       case "add-promo": {
         const a = byId("accounts", d.id);

@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "80";
+  const APP_VERSION = "81";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -546,6 +546,9 @@
     const tab = ["users", "perms", "modules", "log", "links"].indexOf(route.name) !== -1 ? "admin" :
                 (route.name === "module" || MODULE_VIEWS[route.name]) ? "home" : route.name;
     const tabs = [["home", "Home", "home"]].concat(isAdmin() ? [["admin", "Admin", "admin"]] : []).concat([["account", "Account", "account"]]);
+    // Same page re-drawn (a toggle, a save, a background refresh): stay where you were.
+    // A new page starts at the top.
+    const y = window.scrollY, samePage = state.lastHash === location.hash;
     $("#app").innerHTML =
       '<header class="topbar">' +
         (view.back ? '<button class="icon-btn" data-act="back" aria-label="Back">' + ICONS.back + '</button>' : '<span style="width:6px"></span>') +
@@ -560,7 +563,21 @@
       '</nav>';
     if (view.after) view.after();
     rememberOrders($("main.view"));
-    window.scrollTo(0, view.keepScroll ? window.scrollY : 0);
+    window.scrollTo(0, view.keepScroll || samePage ? y : 0);
+    state.lastHash = location.hash;
+  }
+
+  // After opening a section: if its first new line is below the screen, scroll just enough to show
+  // it, never pushing the header that opened it off the top.
+  function reveal(target, opener) {
+    if (!target) return;
+    const bar = $(".tabbar"), top = $(".topbar");
+    const bottom = window.innerHeight - (bar ? bar.offsetHeight : 0) - 8, ceiling = (top ? top.offsetHeight : 0) + 8;
+    const r = target.getBoundingClientRect();
+    if (r.bottom <= bottom) return;
+    let by = r.bottom - bottom;
+    if (opener) by = Math.min(by, Math.max(0, opener.getBoundingClientRect().top - ceiling));
+    if (by > 0) window.scrollBy({ top: by, behavior: "smooth" });
   }
 
   // A tile on a home-style grid.
@@ -1288,7 +1305,7 @@
   new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) { enhanceSelects(document); enhanceSuggest(document); } }).observe(document.body, { childList: true, subtree: true });
 
   window.HH_CORE = {
-    state: state, api: api, write: write, refreshInBackground: refreshInBackground, handleError: handleError, authStop: authStop,
+    state: state, api: api, write: write, refreshInBackground: refreshInBackground, reveal: reveal, handleError: handleError, authStop: authStop,
     render: render, toast: toast, busy: busy, openSheet: openSheet, collect: collect, esc: esc, $: $, $$: $$,
     plural: plural, ICONS: ICONS, svg: svg, tile: tile, section: section, moduleIcon: moduleIcon, isAdmin: isAdmin, ROLE_TEXT: ROLE_TEXT,
     parseRoute: parseRoute,
