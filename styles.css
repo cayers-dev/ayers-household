@@ -1470,3 +1470,13 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .fin-lim-down { color: var(--danger); font-size: 13px; font-weight: 600; }
 .fin-lim-same { color: var(--muted); font-size: 13px; }
 .fin-lim-row .sub { color: var(--muted); font-size: 13px; white-space: normal; }
+
+/* Promotional purchases */
+.fin-promo-row { text-decoration: none; color: inherit; }
+.fin-promo-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.fin-promo-card { color: var(--muted); font-weight: 400; }
+.fin-promo-pill.ok { background: #dff3e4; color: #1e6b31; }
+.fin-promo-pill.late { background: var(--danger-soft); color: var(--danger); }
+.fin-promo-warn { margin-top: 10px; }
+.hero h2 .fin-promo-pill { vertical-align: middle; font-size: 13px; }
+@media (prefers-color-scheme: dark) { .fin-promo-pill.ok { background: #1d3a26; color: #69db7c; } }

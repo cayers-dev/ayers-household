@@ -132,8 +132,8 @@
       return ctx.refLabel(t, r);
     },
     singular: t => ({ bills: "bill", income: "income source", entries: "bill entry", deposits: "income entry", loans: "loan", loanpays: "loan payment",
-      accounts: "account", institutions: "institution", cards: "card", limits: "limit change", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
-    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] } }[t] || {}),
+      accounts: "account", institutions: "institution", cards: "card", limits: "limit change", promos: "promo", promopays: "promo payment", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
+    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] }, promopays: { hide: ["Promo ID"] } }[t] || {}),
     // A bill made by a loan or a goal: its amount and schedule come from there.
     hideField: (t, name, values, row) => (t === "bills" && row && ownedBy(row) && OWNED_FIELDS.indexOf(name) !== -1 && !(row["Pays Account ID"] && name === "Name")) ||
       (t === "bills" && name === "Pays Account ID" && !(row && row["Pays Account ID"])),
@@ -656,6 +656,60 @@
     return { title: l["Name"], back: true, html: html };
   }
 
+  // ------------------------------------------------------------------
+  // Promotional purchases
+  // ------------------------------------------------------------------
+  const promoSt = id => (D().promoStatus || {})[id] || {};
+  const promoPillCls = st => ({ "Active": "", "Paid off": "ok", "Expired": "late", "Closed": "" }[st] || "");
+  const promoPill = st => '<span class="pill fin-promo-pill ' + promoPillCls(st) + '">' + esc(st || "Active") + '</span>';
+  // One line under a promo: what's left, the end date, and the monthly amount to finish a month early.
+  function promoSub(p) {
+    const s = promoSt(p["Promo ID"]);
+    return [p["Promo Type"], s.status === "Active" && s.daysLeft !== null ? "ends " + day(p["Promo End Date"]) + " (" + plural(s.daysLeft, "day") + ")" : s.status === "Expired" ? "ended " + day(p["Promo End Date"]) : "",
+      s.monthly ? "pay " + money(s.monthly) + "/mo" : ""].filter(Boolean).join(" · ");
+  }
+  const promoOpen = p => { const st = promoSt(p["Promo ID"]).status; return st === "Active" || st === "Expired"; };
+  function promoRow(p, showCard) {
+    const s = promoSt(p["Promo ID"]), a = byId("accounts", p["Account ID"]);
+    return '<a class="list-item fin-promo-row' + (promoOpen(p) ? "" : " dim") + '" href="#/financial/promo/' + encodeURIComponent(p["Promo ID"]) + '"><div class="body">' +
+      '<div class="title">' + esc(p["Description"]) + (showCard && a ? ' <span class="fin-promo-card">· ' + esc(a["Nickname"]) + '</span>' : "") + '</div>' +
+      '<div class="sub' + (s.status === "Expired" || (s.daysLeft !== null && s.daysLeft <= 30 && s.status === "Active") ? " fin-stale" : "") + '">' + esc(promoSub(p)) + '</div></div>' +
+      '<div class="fin-promo-amt"><b>' + esc(money(s.remaining)) + '</b>' + promoPill(s.status) + '</div></a>';
+  }
+  // A card's promos (open ones first), with + Promo.
+  function promosHtml(a) {
+    const list = rows("promos").filter(p => p["Account ID"] === a["Account ID"]).sort((x, y) => (promoOpen(y) - promoOpen(x)) || String(x["Promo End Date"]).localeCompare(String(y["Promo End Date"])));
+    const canAdd = can("promos", "add");
+    if (!list.length && !canAdd) return "";
+    const k = "p:" + a["Account ID"], open = list.filter(promoOpen);
+    return '<div class="fin-lim">' + (list.length ? '<button type="button" class="fin-toggle' + (fin.open[k] ? " on" : "") + '" data-fin="toggle" data-key="' + esc(k) + '" aria-expanded="' + !!fin.open[k] + '"><span class="fin-chev">' + ICONS.next + '</span>Promotions · ' +
+        (open.length ? esc(money(open.reduce((x, p) => x + (promoSt(p["Promo ID"]).remaining || 0), 0))) + " left" : plural(list.length, "past promo")) + '</button>' : '<span class="sub">No promotions</span>') +
+      (canAdd ? '<button type="button" class="link-btn" data-fin="add-promo" data-id="' + esc(a["Account ID"]) + '">+ Promo</button>' : "") +
+      (fin.open[k] && list.length ? '<div class="fin-lim-list list">' + list.map(p => promoRow(p, false)).join("") + '</div>' : "") + '</div>';
+  }
+  function viewPromo(id) {
+    const p = byId("promos", id);
+    if (!p) return { title: "Promotion", back: true, html: '<div class="card"><div class="empty">That promotion isn’t here any more.</div></div>' };
+    const s = promoSt(id), a = byId("accounts", p["Account ID"]);
+    const pays = rows("promopays").filter(x => x["Promo ID"] === id).sort((x, y) => String(y["Date"]).localeCompare(String(x["Date"])));
+    const plan = s.status === "Active" && s.monthly ? "Pay " + money(s.monthly) + " a month to pay it off by " + day(s.target) + " (" + plural(s.months, "payment") + "), a month before the promo ends."
+      : s.status === "Expired" ? "The promo ended " + day(p["Promo End Date"]) + " with " + money(s.remaining) + " left." : s.status === "Paid off" ? "Paid off." : "";
+    const warn = s.backInterest && promoOpen(p) ? '<div class="notice fin-promo-warn">Deferred interest: if any of it is left after ' + esc(day(p["Promo End Date"])) + ', about <b>' + esc(money(s.backInterest)) + '</b> of interest back to ' + esc(day(p["Purchase Date"])) + ' would be charged.</div>' : "";
+    const html = '<div class="card hero"><h2>' + esc(p["Description"]) + ' ' + promoPill(s.status) + '</h2><div class="meta">' + esc([p["Promo ID"], a ? a["Nickname"] : "", p["Promo Type"]].filter(Boolean).join(" · ")) + '</div>' +
+      '<div class="fin-amount">' + esc(money(s.remaining)) + ' <span>left</span></div>' + bar(s.progress) +
+      '<div class="meta">' + esc("Paid " + money(s.paid) + " of " + money(p["Original Amount"]) + (p["Balance"] !== "" && p["Balance"] !== undefined && p["Balance Date"] ? " · balance " + money(p["Balance"]) + " as of " + day(p["Balance Date"]) : "")) + '</div>' +
+      (plan ? '<div class="meta"><b>' + esc(plan) + '</b></div>' : "") + warn +
+      '<div class="actions">' + (can("promopays", "add") && promoOpen(p) ? '<button class="btn primary" data-fin="add-promopay" data-id="' + esc(id) + '">' + ICONS.plus + 'Log payment</button>' : "") +
+        (can("promos", "edit", p) ? '<button class="btn" data-fin="promo-balance" data-id="' + esc(id) + '">Update balance</button><button class="btn" data-mod-edit="promos" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>' +
+      kv([["Card", a ? a["Nickname"] : ""], ["Merchant", p["Merchant"]], ["Purchase date", day(p["Purchase Date"])], ["Original amount", money(p["Original Amount"])],
+        ["Promo APR", p["Promo APR"] !== "" && p["Promo APR"] !== undefined ? p["Promo APR"] + "%" : ""], ["Promo ends", day(p["Promo End Date"]) + (s.status === "Active" && s.daysLeft !== null ? " (" + plural(s.daysLeft, "day") + ")" : "")],
+        ["APR after", p["Regular APR"] !== "" && p["Regular APR"] !== undefined ? p["Regular APR"] + "%" : ""], ["Fee", s.fee ? money(s.fee) + " (" + p["Fee Percent"] + "%)" : ""],
+        ["Status", p["Status"] && p["Status"] !== "Auto" ? s.status + " (set by hand)" : s.status], ["Notes", p["Notes"]]]) +
+      section("Payments", '<div class="card list">' + (pays.map(x => '<div class="list-item" role="button" tabindex="0" data-mod-edit="promopays" data-id="' + esc(x["Promo Payment ID"]) + '"><div class="body"><div class="title">' + esc(day(x["Date"])) + '</div>' +
+        (x["Notes"] ? '<div class="sub">' + esc(x["Notes"]) + '</div>' : "") + '</div><div class="vh-cost">' + esc(money(x["Amount"])) + '</div></div>').join("") || '<div class="empty">No payments logged yet.</div>') + '</div>');
+    return { title: "Promotion", back: true, html: html };
+  }
+
   // Institutions, each with its accounts; each account with its cards.
   function viewAccounts() {
     const act = r => r["Active"] !== false;
@@ -678,7 +732,8 @@
         (open(k) ? '<div class="sub">' + esc(sub) + '</div>' + (a["Balance"] !== "" && a["Balance"] !== undefined ? '<div class="sub">' + esc("Balance " + money(a["Balance"]) + (a["Balance Date"] ? " as of " + day(a["Balance Date"]) : "")) + '</div>' : "") +
           (a["Payment Bill"] === true && a["Bill ID"] && byId("bills", a["Bill ID"]) ? '<div class="sub">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(a["Bill ID"]) + '">' + esc(byId("bills", a["Bill ID"])["Name"]) + '</a>' +
             esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") +
-          (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") : "") +
+          (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") +
+          (a["Kind"] === "Credit Card" || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") : "") +
         toggle(k, cards.length ? plural(cards.length, "Card") + " Assigned" : "No cards assigned") + '</div>' +
         (act(a) ? "" : '<span class="pill">Off</span>') +
         (can("cards", "add") ? '<button class="link-btn" data-fin="add-card" data-id="' + esc(a["Account ID"]) + '">+ Card</button>' : "") + '</div>' +
@@ -699,6 +754,8 @@
         { k: "other", label: "Retirement & other", rs: accts.filter(a => ["Checking", "Savings", "Credit Card", "Loan"].indexOf(a["Kind"]) === -1) }
       ].filter(g => g.rs.length);
       groups.forEach(g => g.rs.sort((a, b) => String(a["Nickname"]).localeCompare(String(b["Nickname"]))));
+      const promosOpen = rows("promos").filter(p => promoOpen(p) && accts.some(a => a["Account ID"] === p["Account ID"]))
+        .sort((x, y) => String(x["Promo End Date"]).localeCompare(String(y["Promo End Date"])));
       const sum = rs => rs.reduce((x, a) => x + bal(a), 0);
       const cards = (groups.find(g => g.k === "cards") || { rs: [] }).rs, limited = cards.filter(a => Number(a["Credit Limit"]) > 0);
       const limit = limited.reduce((x, a) => x + Number(a["Credit Limit"]), 0), avail = limited.reduce((x, a) => x + Number(a["Credit Limit"]) - bal(a), 0);
@@ -725,7 +782,14 @@
         }
         return '<div class="fin-bal-row"' + editAttrs(a) + '><div class="fin-bal-top"><div class="title">' + esc(a["Nickname"]) + '</div>' + amt + '</div><div class="sub">' + subOf(a) + '</div></div>';
       };
-      const allShut = groups.every(x => fin.balShut[x.k]);
+      const allShut = groups.every(x => fin.balShut[x.k]) && (!promosOpen.length || fin.balShut.promos);
+      const promoGroup = () => {
+        if (!promosOpen.length) return "";
+        const shut = !!fin.balShut.promos, left = promosOpen.reduce((x, p) => x + (promoSt(p["Promo ID"]).remaining || 0), 0);
+        return '<div class="card list fin-bal-group"><button type="button" class="fin-bal-head" data-fin="bal-toggle" data-key="promos" aria-expanded="' + !shut + '">' +
+          '<span class="fin-chev' + (shut ? "" : " on") + '">' + ICONS.next + '</span><span class="fin-bal-label">Promotions <em>' + promosOpen.length + '</em></span><span class="fin-bal-sum">' + esc(money(left) + " left") + '</span></button>' +
+          (shut ? "" : promosOpen.map(p => promoRow(p, true)).join("")) + '</div>';
+      };
       const groupHtml = x => {
         const shut = !!fin.balShut[x.k];
         const right = x.k === "cards" && limited.length ? money(avail) + " available" : x.k === "loans" ? money(sum(x.rs)) + " owed" : money(sum(x.rs));
@@ -734,7 +798,7 @@
           (shut ? "" : x.rs.map(a => rowHtml(a, x.k)).join("")) + '</div>';
       };
       return '<div class="section-head fin-bal-headrow"><h3>Balances</h3><button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
-        (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") +
+        (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") + promoGroup() +
         '<p class="hint">Balances are typed in by hand' + (can("accounts", "edit") ? " — tap an account to update it" : "") + '. Ones older than 30 days show in orange. Accounts turned off aren’t counted.</p>';
     })();
     // Sort / group: by institution (the tree), or every account by kind, owner, name or balance.
@@ -1007,6 +1071,7 @@
       case "loans": return viewLoans();
       case "loan": return viewLoan(args[1]);
       case "accounts": return viewAccounts();
+      case "promo": return viewPromo(args[1]);
       case "lookup": return viewLookup();
       case "plans": return viewPlans();
       case "plan": return viewPlan(args[1]);
@@ -1034,9 +1099,27 @@
       case "toggle": fin.open[d.key] = !fin.open[d.key]; C.render(); break;
       case "bal-toggle": case "bal-all": {
         if (d.fin === "bal-toggle") fin.balShut[d.key] = !fin.balShut[d.key];
-        else ["cash", "cards", "loans", "other"].forEach(k => { fin.balShut[k] = !d.open; });
+        else ["cash", "cards", "loans", "other", "promos"].forEach(k => { fin.balShut[k] = !d.open; });
         try { localStorage.setItem("hh_fin_balshut", JSON.stringify(fin.balShut)); } catch (e) { /* storage off */ }
         C.render(); break;
+      }
+      case "add-promo": {
+        const a = byId("accounts", d.id);
+        fin.open["p:" + d.id] = true;
+        M.recordForm(ctx, "promos", "", { prefill: { "Account ID": d.id, "Purchase Date": M.isoDay(new Date()) }, hide: ["Account ID", "Balance", "Balance Date", "Status"], title: "Add promo · " + ((a || {})["Nickname"] || "") });
+        break;
+      }
+      case "add-promopay": {
+        const p = byId("promos", d.id), s = promoSt(d.id);
+        M.recordForm(ctx, "promopays", "", { prefill: { "Promo ID": d.id, "Date": M.isoDay(new Date()), "Amount": s.monthly || "" }, hide: ["Promo ID"], title: "Log payment · " + ((p || {})["Description"] || "") });
+        break;
+      }
+      case "promo-balance": {
+        const p = byId("promos", d.id);
+        if (!p) break;
+        const keep = ["Balance", "Balance Date"];
+        M.recordForm(ctx, "promos", d.id, { hide: ctx.schema("promos").fields.map(f => f.name).filter(n => keep.indexOf(n) === -1), prefill: {}, title: "Update balance · " + p["Description"] });
+        break;
       }
       case "add-limit": {
         const a = byId("accounts", d.id);

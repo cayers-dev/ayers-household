@@ -191,6 +191,37 @@ function financialDef_() {
                { name: "Reason", type: "choice", options: FIN_LIMIT_REASONS, addTo: "Limit Change Reason" },
                { name: "Notes", type: "text" }
             ] },
+         // Promotional purchases on a credit card (0% APR, deferred interest, balance transfer, reduced APR).
+         // What's left = the statement balance typed in (less payments logged after it), else the
+         // original amount less every payment logged. Status works itself out unless set by hand.
+         promos: { tab: "Promotional Purchases", label: "Promotional Purchases", id: "Promo ID", prefix: "PRO-", kind: "record", area: "accounts",
+            title: r => r["Description"],
+            fields: [
+               { name: "Account ID", label: "Card", type: "ref", ref: "accounts", required: true },
+               { name: "Description", type: "text", required: true, hint: "e.g. Couch, Balance transfer from Discover" },
+               { name: "Merchant", type: "text" },
+               { name: "Promo Type", type: "choice", options: ["0% APR", "Deferred interest", "Balance transfer", "Reduced APR"], required: true, default: "0% APR",
+                 hint: "Deferred interest = “no interest if paid in full”: all the interest is charged if any is left at the end" },
+               { name: "Purchase Date", type: "date" },
+               { name: "Original Amount", type: "money", required: true },
+               { name: "Promo APR", label: "Promo APR %", type: "percent", default: 0 },
+               { name: "Promo End Date", type: "date", required: true },
+               { name: "Regular APR", label: "APR after the promo %", type: "percent" },
+               { name: "Fee Percent", label: "Fee %", type: "percent", hint: "e.g. 3 for a 3% balance transfer fee" },
+               { name: "Balance", label: "Current balance", type: "money", hint: "From the statement; payments logged after its date come off it" },
+               { name: "Balance Date", label: "Balance as of", type: "date" },
+               { name: "Status", type: "choice", options: ["Auto", "Active", "Paid off", "Expired", "Closed"], default: "Auto",
+                 hint: "Auto: Paid off at $0, Expired once the end date passes with a balance left" },
+               { name: "Notes", type: "longtext" }
+            ] },
+         promopays: { tab: "Promo Payments", label: "Promo Payments", id: "Promo Payment ID", prefix: "PRP-", kind: "record", area: "accounts",
+            title: (r, def) => { const p = vehFind_(def, "promos", r["Promo ID"]); return (p ? p["Description"] : r["Promo ID"]) + " " + vehNiceDate_(finIso_(r["Date"])); },
+            fields: [
+               { name: "Promo ID", label: "Promo", type: "ref", ref: "promos", required: true },
+               { name: "Date", type: "date", required: true },
+               { name: "Amount", type: "money", required: true },
+               { name: "Notes", type: "text" }
+            ] },
          cards: { tab: "Cards", label: "Cards", id: "Card ID", prefix: "CRD-", kind: "list", area: "accounts",
             unique: ["Account ID", "Last 4", "Cardholder"], title: r => (r["Network"] ? r["Network"] + " " : "") + "••" + r["Last 4"],
             fields: [
@@ -250,6 +281,7 @@ function financialDef_() {
       beforeSave: finBeforeSave_,
       afterSave: finAfterSave_,
       afterDelete: finAfterDelete_,
+      home: finHome_,
       actions: {
          load:        { fn: finLoad_ },
          report:      { fn: finReportAction_ },
@@ -633,6 +665,8 @@ function finBeforeSave_(tableKey, values, before, user, req) {
       }
    }
    if (tableKey === "cards") last4("Last 4");
+   if (tableKey === "promos" && merged["Purchase Date"] && merged["Promo End Date"] && finIso_(merged["Promo End Date"]) < finIso_(merged["Purchase Date"])) throw coreError_("INVALID", "The promo end date is before the purchase date.");
+   if (tableKey === "promopays" && "Amount" in values && !(Number(values["Amount"]) > 0)) throw coreError_("INVALID", "Enter the payment amount.");
    if (tableKey === "bills" && merged["Card ID"]) {
       const card = vehFind_(def, "cards", merged["Card ID"]);
       if (card && merged["Account ID"] && card["Account ID"] !== merged["Account ID"]) throw coreError_("INVALID", "That card isn't on the Paid From account.");
@@ -689,6 +723,60 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
       if (r) finLimitSync_(def, r["Account ID"], user);
       if (before && before["Account ID"] && r && before["Account ID"] !== r["Account ID"]) finLimitSync_(def, before["Account ID"], user);
    }
+}
+
+// ---------- Promotional purchases ----------
+// Per promo: what's left, paid so far, status (Auto works it out), the monthly amount that pays it
+// off a month before the end date, days left, and for deferred interest the back interest at risk.
+function finPromoStatus_(def, today) {
+   today = today || vehToday_();
+   const out = {}, pays = modRows_(def, "promopays");
+   modRows_(def, "promos").forEach(p => {
+      const id = p["Promo ID"], mine = pays.filter(x => x["Promo ID"] === id);
+      const orig = finRound_(p["Original Amount"]) || 0, end = finIso_(p["Promo End Date"]), asOf = finIso_(p["Balance Date"]);
+      const hasBal = p["Balance"] !== "" && p["Balance"] !== null && p["Balance"] !== undefined && !isNaN(Number(p["Balance"]));
+      const sumPays = list => list.reduce((x, y) => x + (Number(y["Amount"]) || 0), 0);
+      let remaining = hasBal ? Number(p["Balance"]) - sumPays(mine.filter(x => !asOf || finIso_(x["Date"]) > asOf)) : orig - sumPays(mine);
+      remaining = finRound_(Math.max(0, remaining));
+      const auto = remaining <= 0.005 ? "Paid off" : end && today > end ? "Expired" : "Active";
+      const status = p["Status"] && p["Status"] !== "Auto" ? p["Status"] : auto;
+      // Pay off a month early: the same day a month before the end (or the month's last day).
+      let target = "", monthly = 0, months = 0;
+      if (end) {
+         let y = +end.slice(0, 4), m = +end.slice(5, 7) - 1; if (m < 1) { m = 12; y--; }
+         const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+         target = y + "-" + String(m).padStart(2, "0") + "-" + String(Math.min(+end.slice(8, 10), last)).padStart(2, "0");
+      }
+      if (status === "Active" && remaining > 0.005 && target) {
+         months = (+target.slice(0, 4) - +today.slice(0, 4)) * 12 + (+target.slice(5, 7) - +today.slice(5, 7)) + (+target.slice(8, 10) >= +today.slice(8, 10) ? 1 : 0);
+         months = Math.max(1, months);
+         monthly = finRound_(Math.ceil(remaining / months * 100) / 100);
+      }
+      let backInterest = 0;
+      const pd = finIso_(p["Purchase Date"]), apr = Number(p["Regular APR"]) || 0;
+      if (p["Promo Type"] === "Deferred interest" && apr > 0 && pd && end && end > pd) backInterest = finRound_(orig * apr / 100 * vehDaysBetween_(pd, end) / 365);
+      out[id] = { remaining: remaining, paid: finRound_(Math.max(0, orig - remaining)), status: status, auto: auto, target: target, months: months, monthly: monthly,
+         daysLeft: end ? vehDaysBetween_(today, end) : null, backInterest: backInterest, fee: Number(p["Fee Percent"]) > 0 ? finRound_(orig * Number(p["Fee Percent"]) / 100) : 0,
+         progress: orig > 0 ? Math.min(1, Math.max(0, (orig - remaining) / orig)) : 0 };
+   });
+   return out;
+}
+// Home's Due Soon: a promo with money left shows from 60 days before its end date (and once expired).
+function finHome_(user) {
+   const out = { dueSoon: [] };
+   if (!coreCan_(user, "financial", "accounts", "view")) return out;
+   const def = financialDef_();
+   const today = vehToday_(), st = finPromoStatus_(def, today), users = coreGetUsers_();
+   modRows_(def, "promos").forEach(p => {
+      const s = st[p["Promo ID"]], end = finIso_(p["Promo End Date"]);
+      if (!s || s.remaining <= 0.005 || !end || (s.status !== "Active" && s.status !== "Expired") || s.daysLeft > 60) return;
+      const a = vehFind_(def, "accounts", p["Account ID"]), owner = a ? String(a["Owners"] || "").split(",")[0] : "";
+      const ou = users.find(u => u.id === owner);
+      out.dueSoon.push({ title: "Promo " + (s.status === "Expired" ? "ended" : "ends") + ": " + p["Description"] + (a ? " (" + a["Nickname"] + ")" : "") + " · $" + s.remaining.toFixed(2) + " left",
+         when: (s.status === "Expired" ? "Ended " : "Ends ") + vehNiceDate_(end) + (s.status === "Active" ? " · " + s.daysLeft + (s.daysLeft === 1 ? " day" : " days") + (s.monthly ? " · pay $" + s.monthly.toFixed(2) + "/mo" : "") : ""),
+         sortKey: end, href: "#/financial/promo/" + encodeURIComponent(p["Promo ID"]), owner: owner, ownerName: ou ? ou.name : "" });
+   });
+   return out;
 }
 
 // ---------- Credit limit history ----------
@@ -1097,7 +1185,7 @@ function finLoad_(req, user) {
       schema: modSchema_(def), caps: modCaps_(def, user), today: today, days: finDays_(user),
       users: coreGetUsers_().map(u => ({ id: u.id, name: u.name })),
       lists: modRows_(def, "lists"),
-      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], limits: [], loans: [], loanpays: [], loanStatus: {},
+      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], limits: [], promos: [], promopays: [], promoStatus: {}, loans: [], loanpays: [], loanStatus: {},
       plans: [], options: [], optlines: [], planStatus: {}, report: null, vehicles: [], hockey: null,
       lookup: canLookup ? finLookupIndex_(def) : null,
       paidFromKinds: finPaidFromKinds_(),
@@ -1105,7 +1193,8 @@ function finLoad_(req, user) {
    };
    if (see("bills")) { out.bills = modRows_(def, "bills"); out.entries = modRows_(def, "entries"); }
    if (see("income")) { out.income = modRows_(def, "income"); out.deposits = modRows_(def, "deposits"); }
-   if (see("accounts")) { out.accounts = modRows_(def, "accounts"); out.institutions = modRows_(def, "institutions"); out.cards = modRows_(def, "cards"); try { out.limits = modRows_(def, "limits"); } catch (e) { out.limits = []; } }
+   if (see("accounts")) { out.accounts = modRows_(def, "accounts"); out.institutions = modRows_(def, "institutions"); out.cards = modRows_(def, "cards"); try { out.limits = modRows_(def, "limits"); } catch (e) { out.limits = []; }
+      try { out.promos = modRows_(def, "promos"); out.promopays = modRows_(def, "promopays"); out.promoStatus = finPromoStatus_(def, today); } catch (e) { out.promos = []; out.promopays = []; out.promoStatus = {}; } }
    else if (see("bills") || see("income") || see("loans") || see("plans")) {
       // Names only, for the Paid From / Card / Lender dropdowns.
       out.accounts = modRows_(def, "accounts").map(a => ({ "Account ID": a["Account ID"], "Nickname": a["Nickname"], "Kind": a["Kind"], "Institution ID": a["Institution ID"], "Active": a["Active"] }));
