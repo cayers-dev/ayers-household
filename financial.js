@@ -10,7 +10,8 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
+  const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, acctView: (() => { try { return Object.assign({ who: "", sort: "name", hideZero: false }, JSON.parse(localStorage.getItem("hh_fin_acctview") || "{}")); } catch (e) { return { who: "", sort: "name", hideZero: false }; } })(),
+    balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     bill: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
@@ -710,6 +711,25 @@
     return { title: "Promotion", back: true, html: html };
   }
 
+  // Accounts screen view choices (remembered on this device): whose accounts, hide $0 balances, sort.
+  const acctHasBal = a => a["Balance"] !== "" && a["Balance"] !== undefined && a["Balance"] !== null;
+  const acctShown = a => {
+    const v = fin.acctView;
+    if (v.who && String(a["Owners"] || "").split(",").map(x => x.trim()).indexOf(v.who) === -1) return false;
+    if (v.hideZero && acctHasBal(a) && Math.abs(Number(a["Balance"]) || 0) < 0.005) return false;
+    return true;
+  };
+  const ownersLabel = a => String(a["Owners"] || "").split(",").map(x => x.trim()).filter(Boolean).map(id => String(M.userName(ctx, id)).split(" ")[0]).join(" & ") || "No owner";
+  function acctViewBar() {
+    const v = fin.acctView, owners = {};
+    rows("accounts").forEach(a => String(a["Owners"] || "").split(",").map(x => x.trim()).filter(Boolean).forEach(id => owners[id] = true));
+    const who = Object.keys(owners).sort((a, b) => String(M.userName(ctx, a)).localeCompare(String(M.userName(ctx, b))));
+    return '<div class="fin-view-bar">' +
+      '<label><span>Whose</span><select data-fin-view="who"><option value="">Everyone</option>' + who.map(id => '<option value="' + esc(id) + '"' + (v.who === id ? " selected" : "") + '>' + esc(M.userName(ctx, id)) + '</option>').join("") + '</select></label>' +
+      '<label><span>Sort</span><select data-fin-view="sort">' + [["name", "Name"], ["high", "Balance: high to low"], ["low", "Balance: low to high"]].map(o => '<option value="' + o[0] + '"' + (v.sort === o[0] ? " selected" : "") + '>' + o[1] + '</option>').join("") + '</select></label>' +
+      '<label class="check"><input type="checkbox" data-fin-view="hideZero"' + (v.hideZero ? " checked" : "") + '> Hide $0 balances</label></div>';
+  }
+
   // Institutions, each with its accounts; each account with its cards.
   function viewAccounts() {
     const act = r => r["Active"] !== false;
@@ -742,8 +762,9 @@
     // Balances quick view: active accounts grouped (cash, cards, loans, other) with totals and
     // available credit. Groups start open; each collapses on its own, or all at once (remembered).
     const balancesHtml = (() => {
-      const accts = rows("accounts").filter(act);
-      if (!accts.length) return "";
+      const allActive = rows("accounts").filter(act);
+      if (!allActive.length) return "";
+      const accts = allActive.filter(acctShown);
       const has = a => a["Balance"] !== "" && a["Balance"] !== undefined && a["Balance"] !== null;
       const bal = a => has(a) ? Number(a["Balance"]) || 0 : 0;
       const stale = a => !has(a) || !a["Balance Date"] || (Date.now() - new Date(String(a["Balance Date"]).slice(0, 10) + "T12:00:00").getTime()) > 30 * 86400000;
@@ -753,20 +774,34 @@
         { k: "loans", label: "Loans", rs: accts.filter(a => a["Kind"] === "Loan") },
         { k: "other", label: "Retirement & other", rs: accts.filter(a => ["Checking", "Savings", "Credit Card", "Loan"].indexOf(a["Kind"]) === -1) }
       ].filter(g => g.rs.length);
-      groups.forEach(g => g.rs.sort((a, b) => String(a["Nickname"]).localeCompare(String(b["Nickname"]))));
-      const promosOpen = rows("promos").filter(p => promoOpen(p) && accts.some(a => a["Account ID"] === p["Account ID"]))
-        .sort((x, y) => String(x["Promo End Date"]).localeCompare(String(y["Promo End Date"])));
+      const byName = (a, b) => String(a["Nickname"]).localeCompare(String(b["Nickname"]));
+      const sorter = fin.acctView.sort === "high" ? ((a, b) => (bal(b) - bal(a)) || byName(a, b)) : fin.acctView.sort === "low" ? ((a, b) => (bal(a) - bal(b)) || byName(a, b)) : byName;
+      groups.forEach(g => g.rs.sort(sorter));
+      const pSort = fin.acctView.sort === "high" ? ((x, y) => (promoSt(y["Promo ID"]).remaining || 0) - (promoSt(x["Promo ID"]).remaining || 0)) : fin.acctView.sort === "low" ? ((x, y) => (promoSt(x["Promo ID"]).remaining || 0) - (promoSt(y["Promo ID"]).remaining || 0)) : ((x, y) => String(x["Promo End Date"]).localeCompare(String(y["Promo End Date"])));
+      const promosOpen = rows("promos").filter(p => promoOpen(p) && accts.some(a => a["Account ID"] === p["Account ID"])).sort(pSort);
       const sum = rs => rs.reduce((x, a) => x + bal(a), 0);
       const cards = (groups.find(g => g.k === "cards") || { rs: [] }).rs, limited = cards.filter(a => Number(a["Credit Limit"]) > 0);
       const limit = limited.reduce((x, a) => x + Number(a["Credit Limit"]), 0), avail = limited.reduce((x, a) => x + Number(a["Credit Limit"]) - bal(a), 0);
       const pct = (used, of) => of > 0 ? Math.max(0, Math.round(used / of * 100)) : 0;
       const g = k => groups.find(x => x.k === k);
-      const tile = (label, value, cls, note) => '<div class="fin-bal-tile"><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : "") + '>' + value + '</b><em>' + note + '</em></div>';
+      // Each tile opens a breakdown by owner (hover, or tap on a phone), each owner with their accounts.
+      const byOwner = (rs, val, note) => {
+        const m = {};
+        rs.forEach(a => { const k = ownersLabel(a); (m[k] = m[k] || []).push(a); });
+        return Object.keys(m).map(k => ({ k: k, rs: m[k], v: m[k].reduce((x, a) => x + val(a), 0) })).sort((x, y) => (y.v - x.v) || x.k.localeCompare(y.k))
+          .map(o => '<div class="fin-pop-row"><div class="fin-pop-top"><b>' + esc(o.k) + '</b><b>' + esc(money(o.v)) + '</b></div>' +
+            (note ? '<div class="fin-pop-note">' + esc(note(o.rs)) + '</div>' : "") +
+            o.rs.slice().sort((x, y) => val(y) - val(x)).map(a => '<div class="fin-pop-acct"><span>' + esc(a["Nickname"]) + '</span><span>' + esc(money(val(a))) + '</span></div>').join("") + '</div>').join("");
+      };
+      const tile = (key, label, value, cls, note, pop) => '<div class="fin-bal-tile' + (pop ? " has-pop" : "") + '"' + (pop ? ' role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" data-fin-pop="' + key + '"' : "") + '><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : "") + '>' + value + '</b><em>' + note + '</em>' +
+        (pop ? '<span class="fin-pop-hint">Details</span><div class="fin-pop" role="dialog" aria-label="' + esc(label) + ' by owner"><div class="fin-pop-head">' + esc(label) + ' by owner</div>' + pop + '</div>' : "") + '</div>';
+      const availOf = a => Number(a["Credit Limit"]) - bal(a);
       const tiles = [];
-      if (g("cash")) tiles.push(tile("Cash", money(sum(g("cash").rs)), "pos", "Checking + savings"));
-      if (cards.length) tiles.push(tile("Owed on cards", money(sum(cards)), sum(cards) > 0.005 ? "neg" : "", plural(cards.length, "card")));
-      if (limited.length) tiles.push(tile("Available credit", money(avail), "", pct(limit - avail, limit) + "% used of " + money(limit)));
-      if (g("loans")) tiles.push(tile("Owed on loans", money(sum(g("loans").rs)), sum(g("loans").rs) > 0.005 ? "neg" : "", plural(g("loans").rs.length, "loan")));
+      if (g("cash")) tiles.push(tile("cash", "Cash", money(sum(g("cash").rs)), "pos", "Checking + savings", byOwner(g("cash").rs, bal)));
+      if (cards.length) tiles.push(tile("cards", "Owed on cards", money(sum(cards)), sum(cards) > 0.005 ? "neg" : "", plural(cards.length, "card"), byOwner(cards, bal)));
+      if (limited.length) tiles.push(tile("avail", "Available credit", money(avail), "", pct(limit - avail, limit) + "% used of " + money(limit),
+        byOwner(limited, availOf, rs => { const l = rs.reduce((x, a) => x + Number(a["Credit Limit"]), 0), u = rs.reduce((x, a) => x + bal(a), 0); return pct(u, l) + "% used of " + money(l); })));
+      if (g("loans")) tiles.push(tile("loans", "Owed on loans", money(sum(g("loans").rs)), sum(g("loans").rs) > 0.005 ? "neg" : "", plural(g("loans").rs.length, "loan"), byOwner(g("loans").rs, bal)));
       const short = d => { const iso = String(d || "").slice(0, 10); return iso && iso.slice(0, 4) === String(new Date().getFullYear()) ? M.fmtDay(iso, { weekday: undefined }) : day(iso); };
       const asOf = a => !has(a) ? '<span class="fin-stale">No balance yet</span>' : stale(a) ? '<span class="fin-stale">as of ' + esc(short(a["Balance Date"]) || "?") + ' · update</span>' : "as of " + esc(short(a["Balance Date"]));
       const editAttrs = a => can("accounts", "edit") ? ' role="button" tabindex="0" data-mod-edit="accounts" data-id="' + esc(a["Account ID"]) + '"' : "";
@@ -797,8 +832,10 @@
           '<span class="fin-chev' + (shut ? "" : " on") + '">' + ICONS.next + '</span><span class="fin-bal-label">' + esc(x.label) + ' <em>' + x.rs.length + '</em></span><span class="fin-bal-sum">' + esc(right) + '</span></button>' +
           (shut ? "" : x.rs.map(a => rowHtml(a, x.k)).join("")) + '</div>';
       };
-      return '<div class="section-head fin-bal-headrow"><h3>Balances</h3><button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
-        (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") + promoGroup() +
+      const hiddenN = allActive.length - accts.length;
+      const filterNote = hiddenN ? '<p class="hint fin-filter-note">' + plural(hiddenN, "account") + ' hidden by your choices above. <button type="button" class="link-btn" data-fin="view-reset">Show all</button></p>' : "";
+      return acctViewBar() + '<div class="section-head fin-bal-headrow"><h3>Balances</h3><button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
+        filterNote + (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") + promoGroup() +
         '<p class="hint">Balances are typed in by hand' + (can("accounts", "edit") ? " — tap an account to update it" : "") + '. Ones older than 30 days show in orange. Accounts turned off aren’t counted.</p>';
     })();
     // Sort / group: by institution (the tree), or every account by kind, owner, name or balance.
@@ -810,7 +847,7 @@
     const addBtn = can("institutions", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-mod-add="institutions">' + ICONS.plus + 'Add institution</button></div>' : "";
     if (sch.opt.k !== "institution") {
       const balSum = rs => { const b = rs.filter(a => a["Balance"] !== "" && a["Balance"] !== undefined); return b.length ? money(b.reduce((x, a) => x + Number(a["Balance"]), 0)) + " balance" : ""; };
-      const listHtml = addBtn + M.sortList({ key: "financial:accounts", rows: rows("accounts"), options: sortOpts, def: "institution", tie: a => a["Nickname"], noun: "account",
+      const listHtml = addBtn + M.sortList({ key: "financial:accounts", rows: rows("accounts").filter(acctShown), options: sortOpts, def: "institution", tie: a => a["Nickname"], noun: "account",
         first: (a, b) => act(b) - act(a), subtotal: balSum, empty: "No accounts yet.",
         rowHtml: a => acctRow(a) + '<div class="fin-acct-inst">' + esc(instName(a["Institution ID"])) + '</div>', wrap: inner => '<div class="card list fin-inst">' + inner + '</div>' }) +
         '<p class="hint">Cards keep only their last 4 digits; accounts keep their last 4, plus a suffix when two share it (1234 S:00). No passwords or expiration dates.</p>';
@@ -820,8 +857,8 @@
     const instAllOpen = instIds.length && instIds.every(id => fin.open["i:" + id]);
     const html = addBtn + M.sortBar("financial:accounts", sortOpts, sch) +
       (instIds.length ? '<div class="fin-bal-headrow fin-inst-all"><span></span><button type="button" class="link-btn" data-fin="inst-all" data-open="' + (instAllOpen ? "" : "1") + '">' + (instAllOpen ? "Collapse all" : "Expand all") + '</button></div>' : "") +
-      (insts.map(i => {
-        const accts = rows("accounts").filter(a => a["Institution ID"] === i["Institution ID"]).sort((a, b) => (act(b) - act(a)) || String(a["Nickname"]).localeCompare(String(b["Nickname"])));
+      (insts.filter(i => !(fin.acctView.who || fin.acctView.hideZero) || rows("accounts").some(a => a["Institution ID"] === i["Institution ID"] && acctShown(a))).map(i => {
+        const accts = rows("accounts").filter(a => a["Institution ID"] === i["Institution ID"] && acctShown(a)).sort((a, b) => (act(b) - act(a)) || String(a["Nickname"]).localeCompare(String(b["Nickname"])));
         const k = "i:" + i["Institution ID"];
         const head = '<div class="fin-inst-head"><div class="body"><b role="button" tabindex="0" data-mod-edit="institutions" data-id="' + esc(i["Institution ID"]) + '">' + esc(i["Name"]) + '</b>' +
           '<span class="sub">' + [esc(i["Type"] || ""), i["Phone"] ? M.phoneLink(i["Phone"]) : "", i["Website"] ? '<a href="' + esc(i["Website"]) + '" target="_blank" rel="noopener">Web link</a>' : ""].filter(Boolean).join(" · ") + '</span>' +
@@ -1090,6 +1127,14 @@
   // ------------------------------------------------------------------
   document.addEventListener("click", async e => {
     if (e.target.closest("[data-act='refresh']") && C.parseRoute().name === "financial") { fin.data = null; fin.report = null; M.clearDeleted("financial"); }
+    // Balance tile details: tap opens (no redraw), tap again or anywhere else closes.
+    const popTile = e.target.closest("[data-fin-pop]");
+    if (!e.target.closest(".fin-pop")) $$(".fin-bal-tile.open").forEach(x => { if (x !== popTile) { x.classList.remove("open"); x.setAttribute("aria-expanded", "false"); } });
+    if (popTile && !e.target.closest(".fin-pop")) {
+      const on = popTile.classList.toggle("open"); popTile.setAttribute("aria-expanded", String(on));
+      if (on) { const pop = popTile.querySelector(".fin-pop"); pop.classList.toggle("left", popTile.getBoundingClientRect().left > window.innerWidth / 2); C.reveal(pop, popTile); }
+      return;
+    }
     const el = e.target.closest("[data-fin]");
     if (!el || el.tagName === "SELECT" || C.parseRoute().name !== "financial") return;
     const d = el.dataset;
@@ -1119,6 +1164,7 @@
         }
         break;
       }
+      case "view-reset": fin.acctView = { who: "", sort: fin.acctView.sort, hideZero: false }; try { localStorage.setItem("hh_fin_acctview", JSON.stringify(fin.acctView)); } catch (x) { /* storage off */ } C.render(); break;
       case "add-promo": {
         const a = byId("accounts", d.id);
         fin.open["p:" + d.id] = true;
@@ -1174,6 +1220,8 @@
     }
   });
   document.addEventListener("keydown", e => {
+    if (e.key === "Escape") $$(".fin-bal-tile.open").forEach(x => { x.classList.remove("open"); x.setAttribute("aria-expanded", "false"); });
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-fin-pop]")) { e.preventDefault(); e.target.click(); return; }
     if (e.key !== "Enter" && e.key !== " ") return;
     const el = e.target.closest && e.target.closest("[data-fin='edit-option']");
     if (el) { e.preventDefault(); el.click(); }
@@ -1190,6 +1238,11 @@
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "financial") return;
     if (t.matches("[data-fin='days']")) { fin.days = +t.value; C.render(); }
+    if (t.matches("[data-fin-view]")) {
+      fin.acctView[t.dataset.finView] = t.type === "checkbox" ? t.checked : t.value;
+      try { localStorage.setItem("hh_fin_acctview", JSON.stringify(fin.acctView)); } catch (x) { /* storage off */ }
+      C.render();
+    }
     if (t.matches("[data-fin='method']")) { fin.method[t.dataset.id] = t.value; C.render(); }
     if (t.matches("[data-fin-nm]")) ctx.save("financial.setNextMonth", { days: +t.value }, "Saved").catch(err => { toast(err.message, true); C.render(); });
     if (t.matches("[data-fin-pf]")) {

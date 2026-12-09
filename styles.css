@@ -1480,3 +1480,26 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .fin-promo-warn { margin-top: 10px; }
 .hero h2 .fin-promo-pill { vertical-align: middle; font-size: 13px; }
 @media (prefers-color-scheme: dark) { .fin-promo-pill.ok { background: #1d3a26; color: #69db7c; } }
+
+/* Accounts: view choices + balance details pop-ups */
+.fin-view-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 14px; }
+.fin-view-bar label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+.fin-view-bar select { appearance: auto; min-height: 40px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 15px; }
+.fin-view-bar label.check { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; color: var(--text); font-size: 14px; }
+.fin-filter-note { margin: -4px 0 10px; }
+.fin-filter-note .link-btn { padding: 0; font-size: 13px; }
+.fin-bal-tile { position: relative; }
+.fin-bal-tile.has-pop { cursor: pointer; }
+.fin-pop-hint { position: absolute; top: 10px; right: 12px; font-size: 12px; color: var(--primary); font-weight: 600; }
+.fin-pop { display: none; position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: min(320px, calc(100vw - 32px)); max-height: 60vh; overflow: auto;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(17, 38, 45, .18); padding: 10px 12px; cursor: default; }
+.fin-pop.left { left: auto; right: 0; }
+.fin-bal-tile.open .fin-pop { display: block; }
+@media (hover: hover) { .fin-bal-tile.has-pop:hover .fin-pop { display: block; } }
+.fin-pop-head { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.fin-pop-row { padding: 6px 0; }
+.fin-pop-row + .fin-pop-row { border-top: 1px solid var(--border); }
+.fin-pop-top { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+.fin-pop-note { font-size: 12px; color: var(--muted); }
+.fin-pop-acct { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); padding-left: 10px; }
+.fin-bal-tile.has-pop > span:first-child { padding-right: 54px; }
