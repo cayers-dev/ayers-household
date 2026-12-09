@@ -133,8 +133,8 @@
       return ctx.refLabel(t, r);
     },
     singular: t => ({ bills: "bill", income: "income source", entries: "bill entry", deposits: "income entry", loans: "loan", loanpays: "loan payment",
-      accounts: "account", institutions: "institution", cards: "card", limits: "limit change", promos: "promo", promopays: "promo payment", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
-    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] }, promopays: { hide: ["Promo ID"] } }[t] || {}),
+      accounts: "account", institutions: "institution", cards: "card", limits: "limit change", balhist: "balance entry", promos: "promo", promopays: "promo payment", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
+    formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] }, balhist: { hide: ["Account ID"] }, promopays: { hide: ["Promo ID"] } }[t] || {}),
     // A bill made by a loan or a goal: its amount and schedule come from there.
     hideField: (t, name, values, row) => (t === "bills" && row && ownedBy(row) && OWNED_FIELDS.indexOf(name) !== -1 && !(row["Pays Account ID"] && name === "Name")) ||
       (t === "bills" && name === "Pays Account ID" && !(row && row["Pays Account ID"])),
@@ -699,7 +699,7 @@
     const html = '<div class="card hero"><h2>' + esc(p["Description"]) + ' ' + promoPill(s.status) + '</h2><div class="meta">' + esc([p["Promo ID"], a ? a["Nickname"] : "", p["Promo Type"]].filter(Boolean).join(" · ")) + '</div>' +
       '<div class="fin-amount">' + esc(money(s.remaining)) + ' <span>left</span></div>' + bar(s.progress) +
       '<div class="meta">' + esc("Paid " + money(s.paid) + " of " + money(p["Original Amount"]) + (p["Balance"] !== "" && p["Balance"] !== undefined && p["Balance Date"] ? " · balance " + money(p["Balance"]) + " as of " + day(p["Balance Date"]) : "")) + '</div>' +
-      (plan ? '<div class="meta"><b>' + esc(plan) + '</b></div>' : "") + warn +
+      (plan ? '<div class="meta"><b>' + esc(plan) + '</b></div>' : "") + warn + (a ? promoBillHtml(a).replace('class="sub', 'class="meta') : "") +
       '<div class="actions">' + (can("promopays", "add") && promoOpen(p) ? '<button class="btn primary" data-fin="add-promopay" data-id="' + esc(id) + '">' + ICONS.plus + 'Log payment</button>' : "") +
         (can("promos", "edit", p) ? '<button class="btn" data-fin="promo-balance" data-id="' + esc(id) + '">Update balance</button><button class="btn" data-mod-edit="promos" data-id="' + esc(id) + '">Edit</button>' : "") + '</div></div>' +
       kv([["Account", a ? a["Nickname"] : ""], ["Merchant", p["Merchant"]], ["Purchase date", day(p["Purchase Date"])], ["Original amount", money(p["Original Amount"])],
@@ -711,6 +711,8 @@
     return { title: "Promotion", back: true, html: html };
   }
 
+  // Credit use above this shows a warning (it can lower credit scores).
+  const UTIL_WARN = 30;
   // Accounts screen view choices (remembered on this device): whose accounts, hide $0 balances, sort.
   const acctHasBal = a => a["Balance"] !== "" && a["Balance"] !== undefined && a["Balance"] !== null;
   const acctShown = a => {
@@ -728,6 +730,64 @@
       '<label><span>Whose</span><select data-fin-view="who"><option value="">Everyone</option>' + who.map(id => '<option value="' + esc(id) + '"' + (v.who === id ? " selected" : "") + '>' + esc(M.userName(ctx, id)) + '</option>').join("") + '</select></label>' +
       '<label><span>Sort</span><select data-fin-view="sort">' + [["name", "Name"], ["high", "Balance: high to low"], ["low", "Balance: low to high"]].map(o => '<option value="' + o[0] + '"' + (v.sort === o[0] ? " selected" : "") + '>' + o[1] + '</option>').join("") + '</select></label>' +
       '<label class="check"><input type="checkbox" data-fin-view="hideZero"' + (v.hideZero ? " checked" : "") + '> Hide $0 balances</label></div>';
+  }
+
+  // ------------------------------------------------------------------
+  // Balance history, quick update, promo payoff vs the payment bill
+  // ------------------------------------------------------------------
+  // What the account's open promos need each month, and whether its payment bill covers it.
+  function promoNeed(a) {
+    const list = rows("promos").filter(p => p["Account ID"] === a["Account ID"] && promoSt(p["Promo ID"]).status === "Active" && promoSt(p["Promo ID"]).monthly > 0);
+    return { list: list, total: list.reduce((x, p) => x + promoSt(p["Promo ID"]).monthly, 0) };
+  }
+  function promoBillHtml(a) {
+    const need = promoNeed(a);
+    if (!need.total) return "";
+    const pay = a["Payment Bill"] === true && Number(a["Payment Amount"]) > 0 ? Number(a["Payment Amount"]) : 0;
+    const short = pay && pay + 0.005 < need.total;
+    return '<div class="sub' + (short ? " fin-util-warn" : "") + '">' + esc("Promos need " + money(need.total) + "/mo" + (pay ? (short ? " — the " + money(pay) + " payment bill is " + money(need.total - pay) + " short" : " — the " + money(pay) + " payment bill covers it") : "")) + '</div>';
+  }
+  // A tiny line of the balances over time (newest on the right).
+  function sparkline(vals) {
+    if (vals.length < 2) return "";
+    const w = 220, h = 40, min = Math.min.apply(null, vals), max = Math.max.apply(null, vals), span = max - min || 1;
+    const pts = vals.map((v, i) => (i * (w - 4) / (vals.length - 1) + 2).toFixed(1) + "," + (h - 4 - (v - min) / span * (h - 8)).toFixed(1)).join(" ");
+    const last = pts.split(" ").pop().split(",");
+    return '<svg class="fin-spark" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" role="img" aria-label="Balance over time, from ' + esc(money(vals[0])) + ' to ' + esc(money(vals[vals.length - 1])) + '">' +
+      '<polyline points="' + pts + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="' + last[0] + '" cy="' + last[1] + '" r="3" fill="currentColor"/></svg>';
+  }
+  function balHistHtml(a) {
+    const hist = rows("balhist").filter(r => r["Account ID"] === a["Account ID"]).sort((x, y) => String(x["Date"]).localeCompare(String(y["Date"])));
+    const canAdd = can("balhist", "add");
+    if (!hist.length && !canAdd) return "";
+    const k = "b:" + a["Account ID"];
+    const rowsHtml = hist.slice().reverse().map((r, i, arr) => {
+      const prev = arr[i + 1], now = Number(r["Balance"]);
+      const ch = prev ? now - Number(prev["Balance"]) : null;
+      return '<div class="fin-lim-row"' + (can("balhist", "edit", r) ? ' role="button" tabindex="0" data-mod-edit="balhist" data-id="' + esc(r["Balance Entry ID"]) + '"' : "") + '>' +
+        '<div class="fin-lim-top"><b>' + esc(money(now)) + '</b>' + (ch === null || Math.abs(ch) < 0.005 ? "" : '<span class="fin-lim-same">' + (ch > 0 ? "+" : "−") + esc(money(Math.abs(ch))) + '</span>') + '</div>' +
+        '<div class="sub">' + esc([day(r["Date"]), r["Notes"]].filter(Boolean).join(" · ")) + '</div></div>';
+    }).join("");
+    return '<div class="fin-lim">' + (hist.length ? '<button type="button" class="fin-toggle' + (fin.open[k] ? " on" : "") + '" data-fin="toggle" data-key="' + esc(k) + '" aria-expanded="' + !!fin.open[k] + '"><span class="fin-chev">' + ICONS.next + '</span>Balance history · ' + plural(hist.length, "entry", "entries") + '</button>' : '<span class="sub">No balance history yet</span>') +
+      (canAdd ? '<button type="button" class="link-btn" data-fin="add-balhist" data-id="' + esc(a["Account ID"]) + '">+ Past balance</button>' : "") +
+      (fin.open[k] && hist.length ? '<div class="fin-lim-list">' + (hist.length >= 2 ? '<div class="fin-spark-box">' + sparkline(hist.map(r => Number(r["Balance"]))) + '</div>' : "") + rowsHtml + '</div>' : "") + '</div>';
+  }
+  // Every active account with a box for its new balance and the statement date; Save changes only those typed in.
+  function viewBalUpdate() {
+    const today = D().today || M.isoDay(new Date());
+    const accts = rows("accounts").filter(a => a["Active"] !== false && acctShown(a));
+    const order = ["Checking", "Savings", "Credit Card", "Loan"];
+    accts.sort((x, y) => ((order.indexOf(x["Kind"]) + 5) % 9 - (order.indexOf(y["Kind"]) + 5) % 9) || String(x["Nickname"]).localeCompare(String(y["Nickname"])));
+    if (!can("accounts", "edit")) return { title: "Update balances", back: true, html: '<div class="card"><div class="empty">You can view accounts but not change them.</div></div>' };
+    const row = a => '<div class="fin-bu-row" data-id="' + esc(a["Account ID"]) + '"><div class="fin-bu-name"><b>' + esc(a["Nickname"]) + '</b><span>' + esc([a["Kind"], a["Account Last 4"] ? "••" + a["Account Last 4"] : "",
+        acctHasBal(a) ? "now " + money(a["Balance"]) + (a["Balance Date"] ? " as of " + M.fmtDay(String(a["Balance Date"]).slice(0, 10), { weekday: undefined }) : "") : "no balance yet"].filter(Boolean).join(" · ")) + '</span></div>' +
+      '<div class="fin-bu-in"><label><span class="sr-only">New balance for ' + esc(a["Nickname"]) + '</span><input type="number" step="0.01" inputmode="decimal" placeholder="New balance" data-bu="bal"></label>' +
+      '<label><span class="sr-only">As of</span><input type="date" value="' + today + '" max="' + today + '" data-bu="date"></label></div></div>';
+    const html = '<p class="hint">Type the balances from your statements; leave a box empty to keep that account as it is. Each one goes in the account’s balance history.</p>' +
+      (fin.acctView.who ? '<p class="hint">Showing ' + esc(M.userName(ctx, fin.acctView.who)) + '’s accounts (from your Accounts choices).</p>' : "") +
+      '<div class="card fin-bu">' + (accts.map(row).join("") || '<div class="empty">No accounts.</div>') + '</div>' +
+      '<div class="actions"><button class="btn primary" data-fin="bu-save">Save balances</button><a class="btn" href="#/financial/accounts">Cancel</a></div>';
+    return { title: "Update balances", back: true, html: html };
   }
 
   // Institutions, each with its accounts; each account with its cards.
@@ -753,7 +813,9 @@
           (a["Payment Bill"] === true && a["Bill ID"] && byId("bills", a["Bill ID"]) ? '<div class="sub">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(a["Bill ID"]) + '">' + esc(byId("bills", a["Bill ID"])["Name"]) + '</a>' +
             esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") +
           (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") +
-          (["Credit Card", "Loan", "Other"].indexOf(a["Kind"]) !== -1 || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") : "") +
+          promoBillHtml(a) +
+          (["Credit Card", "Loan", "Other"].indexOf(a["Kind"]) !== -1 || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") +
+          balHistHtml(a) : "") +
         toggle(k, cards.length ? plural(cards.length, "Card") + " Assigned" : "No cards assigned") + '</div>' +
         (act(a) ? "" : '<span class="pill">Off</span>') +
         (can("cards", "add") ? '<button class="link-btn" data-fin="add-card" data-id="' + esc(a["Account ID"]) + '">+ Card</button>' : "") + '</div>' +
@@ -799,8 +861,9 @@
       const tiles = [];
       if (g("cash")) tiles.push(tile("cash", "Cash", money(sum(g("cash").rs)), "pos", "Checking + savings", byOwner(g("cash").rs, bal)));
       if (cards.length) tiles.push(tile("cards", "Owed on cards", money(sum(cards)), sum(cards) > 0.005 ? "neg" : "", plural(cards.length, "card"), byOwner(cards, bal)));
-      if (limited.length) tiles.push(tile("avail", "Available credit", money(avail), "", pct(limit - avail, limit) + "% used of " + money(limit),
-        byOwner(limited, availOf, rs => { const l = rs.reduce((x, a) => x + Number(a["Credit Limit"]), 0), u = rs.reduce((x, a) => x + bal(a), 0); return pct(u, l) + "% used of " + money(l); })));
+      if (limited.length) { const used = pct(limit - avail, limit);
+        tiles.push(tile("avail", "Available credit", money(avail), "", (used > UTIL_WARN ? '<span class="fin-util-warn">' : "<span>") + used + "% used of " + money(limit) + (used > UTIL_WARN ? " · over " + UTIL_WARN + "%" : "") + "</span>",
+        byOwner(limited, availOf, rs => { const l = rs.reduce((x, a) => x + Number(a["Credit Limit"]), 0), u = rs.reduce((x, a) => x + bal(a), 0); return pct(u, l) + "% used of " + money(l) + (pct(u, l) > UTIL_WARN ? " · over " + UTIL_WARN + "%" : ""); }))); }
       if (g("loans")) tiles.push(tile("loans", "Owed on loans", money(sum(g("loans").rs)), sum(g("loans").rs) > 0.005 ? "neg" : "", plural(g("loans").rs.length, "loan"), byOwner(g("loans").rs, bal)));
       const short = d => { const iso = String(d || "").slice(0, 10); return iso && iso.slice(0, 4) === String(new Date().getFullYear()) ? M.fmtDay(iso, { weekday: undefined }) : day(iso); };
       const asOf = a => !has(a) ? '<span class="fin-stale">No balance yet</span>' : stale(a) ? '<span class="fin-stale">as of ' + esc(short(a["Balance Date"]) || "?") + ' · update</span>' : "as of " + esc(short(a["Balance Date"]));
@@ -812,8 +875,8 @@
         if (k === "cards" && Number(a["Credit Limit"]) > 0) {
           const lim = Number(a["Credit Limit"]), used = pct(bal(a), lim);
           return '<div class="fin-bal-row is-card"' + editAttrs(a) + '><div class="fin-bal-top"><div class="title">' + esc(a["Nickname"]) + '</div>' + amt + '</div><div class="sub">' + subOf(a) + '</div>' +
-            '<div class="fin-bal-bar" aria-hidden="true"><i style="width:' + Math.min(100, used) + '%"></i></div>' +
-            '<div class="fin-bal-avail"><span>' + used + '% used of ' + money(lim) + '</span><b>' + money(lim - bal(a)) + ' available</b></div></div>';
+            '<div class="fin-bal-bar' + (used > UTIL_WARN ? " warn" : "") + '" aria-hidden="true"><i style="width:' + Math.min(100, used) + '%"></i></div>' +
+            '<div class="fin-bal-avail"><span' + (used > UTIL_WARN ? ' class="fin-util-warn"' : "") + '>' + used + '% used of ' + money(lim) + (used > UTIL_WARN ? " · over " + UTIL_WARN + "%" : "") + '</span><b>' + money(lim - bal(a)) + ' available</b></div></div>';
         }
         return '<div class="fin-bal-row"' + editAttrs(a) + '><div class="fin-bal-top"><div class="title">' + esc(a["Nickname"]) + '</div>' + amt + '</div><div class="sub">' + subOf(a) + '</div></div>';
       };
@@ -832,10 +895,30 @@
           '<span class="fin-chev' + (shut ? "" : " on") + '">' + ICONS.next + '</span><span class="fin-bal-label">' + esc(x.label) + ' <em>' + x.rs.length + '</em></span><span class="fin-bal-sum">' + esc(right) + '</span></button>' +
           (shut ? "" : x.rs.map(a => rowHtml(a, x.k)).join("")) + '</div>';
       };
+      // Payments this month: each account with a due day — its payment bill's entry for this month
+      // (paid or not), else its payment amount; then the next three still to pay.
+      const paysHtml = (() => {
+        const today = D().today || M.isoDay(new Date()), ym = today.slice(0, 7);
+        const lastDay = new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate();
+        const items = accts.filter(a => Number(a["Payment Due Day"]) >= 1).map(a => {
+          const dd = ym + "-" + String(Math.min(Number(a["Payment Due Day"]), lastDay)).padStart(2, "0");
+          const e = a["Bill ID"] ? rows("entries").find(x => x["Bill ID"] === a["Bill ID"] && String(x["Due Date"]).slice(0, 7) === ym) : null;
+          const amt = e ? Number(e["Amount"]) : Number(a["Payment Amount"]) > 0 ? Number(a["Payment Amount"]) : null;
+          return { a: a, date: e ? String(e["Due Date"]).slice(0, 10) : dd, amt: amt, paid: !!(e && e["Status"] === "Paid") };
+        });
+        if (!items.length) return "";
+        const total = items.reduce((x, i) => x + (i.amt || 0), 0), paid = items.filter(i => i.paid).reduce((x, i) => x + (i.amt || 0), 0);
+        const next = items.filter(i => !i.paid).sort((x, y) => x.date.localeCompare(y.date)).slice(0, 3);
+        const noAmt = items.filter(i => i.amt === null).length;
+        return '<div class="card fin-pays"><div class="fin-pays-head"><span>Payments this month</span><b>' + esc(money(total)) + '</b></div>' +
+          '<div class="fin-pays-sub">' + esc(money(paid) + " paid · " + money(total - paid) + " left" + (noAmt ? " · " + plural(noAmt, "account") + " with no payment amount" : "")) + '</div>' +
+          (next.length ? next.map(i => '<div class="fin-pays-row' + (i.date < today ? " late" : "") + '"><span>' + esc(M.fmtDay(i.date, { weekday: undefined })) + (i.date < today ? " · overdue" : "") + '</span><span class="fin-pays-name">' + esc(i.a["Nickname"]) + '</span><b>' + esc(i.amt === null ? "—" : money(i.amt)) + '</b></div>').join("")
+            : '<div class="fin-pays-row"><span>All paid for this month.</span></div>') + '</div>';
+      })();
       const hiddenN = allActive.length - accts.length;
       const filterNote = hiddenN ? '<p class="hint fin-filter-note">' + plural(hiddenN, "account") + ' hidden by your choices above. <button type="button" class="link-btn" data-fin="view-reset">Show all</button></p>' : "";
-      return acctViewBar() + '<div class="section-head fin-bal-headrow"><h3>Balances</h3><button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
-        filterNote + (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + groups.map(groupHtml).join("") + promoGroup() +
+      return acctViewBar() + '<div class="section-head fin-bal-headrow"><h3>Balances</h3>' + (can("accounts", "edit") ? '<a class="link-btn fin-bal-upd" href="#/financial/balances">Update balances</a>' : "") + '<button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
+        filterNote + (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + paysHtml + groups.map(groupHtml).join("") + promoGroup() +
         '<p class="hint">Balances are typed in by hand' + (can("accounts", "edit") ? " — tap an account to update it" : "") + '. Ones older than 30 days show in orange. Accounts turned off aren’t counted.</p>';
     })();
     // Sort / group: by institution (the tree), or every account by kind, owner, name or balance.
@@ -1109,6 +1192,7 @@
       case "loan": return viewLoan(args[1]);
       case "accounts": return viewAccounts();
       case "promo": return viewPromo(args[1]);
+      case "balances": return viewBalUpdate();
       case "lookup": return viewLookup();
       case "plans": return viewPlans();
       case "plan": return viewPlan(args[1]);
@@ -1165,6 +1249,22 @@
         break;
       }
       case "view-reset": fin.acctView = { who: "", sort: fin.acctView.sort, hideZero: false }; try { localStorage.setItem("hh_fin_acctview", JSON.stringify(fin.acctView)); } catch (x) { /* storage off */ } C.render(); break;
+      case "add-balhist": {
+        const a = byId("accounts", d.id);
+        fin.open["b:" + d.id] = true;
+        M.recordForm(ctx, "balhist", "", { prefill: { "Account ID": d.id }, hide: ["Account ID"], title: "Past balance · " + ((a || {})["Nickname"] || "") });
+        break;
+      }
+      case "bu-save": {
+        const updates = $$(".fin-bu-row").map(r => ({ id: r.dataset.id, balance: r.querySelector('[data-bu="bal"]').value, date: r.querySelector('[data-bu="date"]').value })).filter(u => u.balance !== "");
+        if (!updates.length) { toast("Type at least one balance.", true); break; }
+        el.disabled = true;
+        try {
+          const r = await ctx.save("financial.setBalances", { updates: updates }, res => plural(res.updated || 0, "balance") + " saved");
+          if (r) location.hash = "#/financial/accounts";
+        } catch (err) { toast(err.message, true); } finally { el.disabled = false; }
+        break;
+      }
       case "add-promo": {
         const a = byId("accounts", d.id);
         fin.open["p:" + d.id] = true;

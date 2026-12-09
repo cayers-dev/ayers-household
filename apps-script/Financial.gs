@@ -191,6 +191,15 @@ function financialDef_() {
                { name: "Reason", type: "choice", options: FIN_LIMIT_REASONS, addTo: "Limit Change Reason" },
                { name: "Notes", type: "text" }
             ] },
+         // Balance history: one row each time an account's balance is entered (the account keeps the latest).
+         balhist: { tab: "Balance History", label: "Balance History", id: "Balance Entry ID", prefix: "BAL-", kind: "record", area: "accounts",
+            title: (r, def) => { const a = vehFind_(def, "accounts", r["Account ID"]); return (a ? a["Nickname"] : r["Account ID"]) + " balance " + vehNiceDate_(finIso_(r["Date"])); },
+            fields: [
+               { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
+               { name: "Date", label: "As of", type: "date", required: true },
+               { name: "Balance", type: "money", required: true },
+               { name: "Notes", type: "text" }
+            ] },
          // Promotional purchases on a credit account (0% APR, deferred interest, balance transfer, reduced APR).
          // What's left = the statement balance typed in (less payments logged after it), else the
          // original amount less every payment logged. Status works itself out unless set by hand.
@@ -288,6 +297,7 @@ function financialDef_() {
          file:        { fn: finFile_ },
          mark:        { fn: finMark_, write: true },
          setDays:     { fn: finSetDays_, write: true },
+         setBalances: { fn: finSetBalances_, write: true },
          setPaidFrom: { fn: finSetPaidFrom_, write: true },
          setNextMonth: { fn: finSetNextMonth_, write: true },
          upload:      { fn: finUpload_, write: true },
@@ -708,6 +718,10 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
    if (tableKey === "loans") finLoanBill_(def, id, user);
    if (tableKey === "plans") finPlanBill_(def, id, user);
    if (tableKey === "accounts" && FIN_ACCOUNT_BILL_FIELDS.some(n => n in values)) finAccountBill_(def, id, user);
+   if (tableKey === "accounts" && "Balance" in values && finLimitNum_(values["Balance"]) !== null && (!before || finLimitNum_(before["Balance"]) !== finLimitNum_(values["Balance"]) || ("Balance Date" in values && finIso_(values["Balance Date"]) !== finIso_(before["Balance Date"])))) {
+      const a = Object.assign({}, before || {}, values);
+      finBalLog_(def, id, finIso_(a["Balance Date"]) || vehToday_(), values["Balance"], user);
+   }
    if (tableKey === "accounts" && req && req._finLimit) {
       const L = req._finLimit;
       // No history yet: the old limit goes in first, so the change shows what it was.
@@ -723,6 +737,47 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
       if (r) finLimitSync_(def, r["Account ID"], user);
       if (before && before["Account ID"] && r && before["Account ID"] !== r["Account ID"]) finLimitSync_(def, before["Account ID"], user);
    }
+}
+
+// ---------- Balance history ----------
+// One entry per account per date: entering a balance again for the same date replaces that day's.
+function finBalLog_(def, accountId, date, balance, user) {
+   modForget_(def, "balhist");
+   const same = modRows_(def, "balhist").find(r => r["Account ID"] === accountId && finIso_(r["Date"]) === date);
+   if (same) { if (finLimitNum_(same["Balance"]) !== finLimitNum_(balance)) modChange_(def, "balhist", same, { "Balance": finRound_(balance) }, user, "Balance updated"); }
+   else modInsert_(def, "balhist", { "Account ID": accountId, "Date": coreDate_(date), "Balance": finRound_(balance) }, user);
+   modForget_(def, "balhist");
+}
+// Quick balance update: several accounts at once, [{id, balance, date}]; only changed ones are written.
+function finSetBalances_(req, user) {
+   coreRequire_(user, "financial", "accounts", "edit");
+   const def = financialDef_();
+   const list = Array.isArray(req.updates) ? req.updates.slice(0, 200) : [];
+   let n = 0;
+   list.forEach(u => {
+      if (u.balance === "" || u.balance === null || u.balance === undefined || isNaN(Number(u.balance))) return;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(u.date || "")) ? String(u.date) : vehToday_();
+      if (date > vehToday_()) throw coreError_("INVALID", "A balance date can't be in the future.");
+      modForget_(def, "accounts");
+      const a = modRows_(def, "accounts").find(x => x["Account ID"] === u.id);
+      if (!a) return;
+      const bal = finRound_(u.balance);
+      if (finLimitNum_(a["Balance"]) === bal && finIso_(a["Balance Date"]) === date) return;
+      modChange_(def, "accounts", a, { "Balance": bal, "Balance Date": coreDate_(date) }, user, "Balance updated");
+      finBalLog_(def, a["Account ID"], date, bal, user);
+      n++;
+   });
+   return { updated: n };
+}
+// Setup: an account with a balance and no history starts it at that balance.
+function finBalSeed_(def, owner) {
+   const have = {}; modRows_(def, "balhist").forEach(r => have[r["Account ID"]] = true);
+   let n = 0;
+   modRows_(def, "accounts").filter(a => !have[a["Account ID"]] && finLimitNum_(a["Balance"]) !== null).forEach(a => {
+      modInsert_(def, "balhist", { "Account ID": a["Account ID"], "Date": coreDate_(finIso_(a["Balance Date"]) || vehToday_()), "Balance": finRound_(a["Balance"]) }, owner);
+      n++;
+   });
+   return "Balance history started: " + n;
 }
 
 // ---------- Promotional purchases ----------
@@ -1185,7 +1240,7 @@ function finLoad_(req, user) {
       schema: modSchema_(def), caps: modCaps_(def, user), today: today, days: finDays_(user),
       users: coreGetUsers_().map(u => ({ id: u.id, name: u.name })),
       lists: modRows_(def, "lists"),
-      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], limits: [], promos: [], promopays: [], promoStatus: {}, loans: [], loanpays: [], loanStatus: {},
+      bills: [], entries: [], income: [], deposits: [], accounts: [], institutions: [], cards: [], limits: [], balhist: [], promos: [], promopays: [], promoStatus: {}, loans: [], loanpays: [], loanStatus: {},
       plans: [], options: [], optlines: [], planStatus: {}, report: null, vehicles: [], hockey: null,
       lookup: canLookup ? finLookupIndex_(def) : null,
       paidFromKinds: finPaidFromKinds_(),
@@ -1194,6 +1249,7 @@ function finLoad_(req, user) {
    if (see("bills")) { out.bills = modRows_(def, "bills"); out.entries = modRows_(def, "entries"); }
    if (see("income")) { out.income = modRows_(def, "income"); out.deposits = modRows_(def, "deposits"); }
    if (see("accounts")) { out.accounts = modRows_(def, "accounts"); out.institutions = modRows_(def, "institutions"); out.cards = modRows_(def, "cards"); try { out.limits = modRows_(def, "limits"); } catch (e) { out.limits = []; }
+      try { out.balhist = modRows_(def, "balhist"); } catch (e) { out.balhist = []; }
       try { out.promos = modRows_(def, "promos"); out.promopays = modRows_(def, "promopays"); out.promoStatus = finPromoStatus_(def, today); } catch (e) { out.promos = []; out.promopays = []; out.promoStatus = {}; } }
    else if (see("bills") || see("income") || see("loans") || see("plans")) {
       // Names only, for the Paid From / Card / Lender dropdowns.
@@ -1458,6 +1514,7 @@ function financialSetup() {
    out.push("List values added: " + lists.length);
    out.push(financialUpgrade_(def, owner));
    out.push(finLimitSeed_(def, owner));
+   out.push(finBalSeed_(def, owner));
    // Last 4 columns as plain text, so leading zeros stay (0123, not 123).
    modTextColumn_(def, "cards", "Last 4"); modTextColumn_(def, "accounts", "Account Last 4");
    out.push("Last 4 columns are plain text");
