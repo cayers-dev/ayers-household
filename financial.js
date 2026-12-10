@@ -324,12 +324,14 @@
   }
   // The account's limit history, newest first, with the change from the one before.
   function limitHistoryHtml(a) {
-    const hist = rows("limits").filter(r => r["Account ID"] === a["Account ID"]).sort((x, y) => String(y["Date"]).localeCompare(String(x["Date"])) || String(y["Limit ID"]).localeCompare(String(x["Limit ID"])));
+    const idNum = r => Number(String(r["Limit ID"]).replace(/\D/g, "")) || 0;
+    const hist = rows("limits").filter(r => r["Account ID"] === a["Account ID"]).sort((x, y) => String(y["Date"]).slice(0, 10).localeCompare(String(x["Date"]).slice(0, 10)) || idNum(y) - idNum(x));
     const k = "l:" + a["Account ID"];
     const canAdd = can("limits", "add");
     if (!hist.length && !canAdd) return "";
-    const rowHtml = r => {
-      const prev = r["Previous Limit"] === "" || r["Previous Limit"] === undefined ? null : Number(r["Previous Limit"]), now = Number(r["Credit Limit"]);
+    // The change from the entry before it (worked out here, not stored).
+    const rowHtml = (r, i) => {
+      const prev = hist[i + 1] ? Number(hist[i + 1]["Credit Limit"]) : null, now = Number(r["Credit Limit"]);
       const ch = prev === null ? "" : now > prev ? '<span class="fin-lim-up">▲ ' + esc(money(now - prev)) + '</span>' : now < prev ? '<span class="fin-lim-down">▼ ' + esc(money(prev - now)) + '</span>' : '<span class="fin-lim-same">no change</span>';
       return '<div class="fin-lim-row"' + (can("limits", "edit", r) ? ' role="button" tabindex="0" data-mod-edit="limits" data-id="' + esc(r["Limit ID"]) + '"' : "") + '>' +
         '<div class="fin-lim-top"><b>' + esc(money(now)) + '</b>' + ch + '</div>' +
@@ -1309,7 +1311,7 @@
       case "add-limit": {
         const a = byId("accounts", d.id);
         fin.open["l:" + d.id] = true;
-        M.recordForm(ctx, "limits", "", { prefill: { "Account ID": d.id, "Date": M.isoDay(new Date()) }, hide: ["Account ID", "Previous Limit"], title: "Limit change · " + ((a || {})["Nickname"] || "") });
+        M.recordForm(ctx, "limits", "", { prefill: { "Account ID": d.id, "Date": M.isoDay(new Date()) }, hide: ["Account ID"], title: "Limit change · " + ((a || {})["Nickname"] || "") });
         break;
       }
       case "inst-all": rows("institutions").forEach(i => { fin.open["i:" + i["Institution ID"]] = !!d.open; }); C.render(); break;

@@ -173,14 +173,13 @@ function financialDef_() {
                { name: "Notes", type: "longtext", hint: "No full account numbers or passwords" }
             ] },
          // Credit limit history: one row per limit (when it changed, to what, why). The account's
-         // Credit Limit always follows the latest one; Previous Limit is filled in by the app.
+         // Credit Limit always follows the latest one (the change from the one before is worked out when shown).
          limits: { tab: "Credit Limit History", label: "Credit Limit History", id: "Limit ID", prefix: "CLH-", kind: "record", area: "accounts",
             title: (r, def) => { const a = vehFind_(def, "accounts", r["Account ID"]); return (a ? a["Nickname"] : r["Account ID"]) + " limit " + vehNiceDate_(finIso_(r["Date"])); },
             fields: [
                { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
                { name: "Date", label: "Effective date", type: "date", required: true },
                { name: "Credit Limit", label: "New limit", type: "money", required: true },
-               { name: "Previous Limit", type: "money", readOnly: true, hint: "Filled in by the app" },
                { name: "Reason", type: "choice", options: FIN_LIMIT_REASONS, addTo: "Limit Change Reason" },
                { name: "Notes", type: "text" }
             ] },
@@ -822,20 +821,13 @@ function finHome_(user) {
 
 // ---------- Credit limit history ----------
 const finLimitNum_ = v => v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : finRound_(v);
-// The account's history in order (oldest first): fills in each Previous Limit, and sets the account's
-// Credit Limit to the latest one (no history left: the account keeps its limit).
+// Sets the account's Credit Limit to its latest history entry (no history left: the account keeps its limit).
 function finLimitSync_(def, accountId, user) {
    modForget_(def, "limits"); modForget_(def, "accounts");
    const hist = modRows_(def, "limits").filter(r => r["Account ID"] === accountId)
       .sort((a, b) => finIso_(a["Date"]).localeCompare(finIso_(b["Date"])) || a._row - b._row);
-   const sheet = modSheet_(def, def.tables.limits);
-   let prev = "";
-   hist.forEach(r => {
-      const want = prev === "" ? "" : prev;
-      if (finLimitNum_(r["Previous Limit"]) !== finLimitNum_(want)) coreWriteChanges_(sheet, r._row, r, { "Previous Limit": want });
-      prev = finLimitNum_(r["Credit Limit"]);
-   });
    if (!hist.length) return;
+   const prev = finLimitNum_(hist[hist.length - 1]["Credit Limit"]);
    const a = modRows_(def, "accounts", true).find(x => x["Account ID"] === accountId);
    if (a && finLimitNum_(a["Credit Limit"]) !== prev) coreWriteChanges_(modSheet_(def, def.tables.accounts), a._row, a, { "Credit Limit": prev });
    modForget_(def, "limits"); modForget_(def, "accounts");
