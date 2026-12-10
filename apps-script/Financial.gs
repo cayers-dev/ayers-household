@@ -85,7 +85,7 @@ function financialDef_() {
                { name: "Account ID", label: "Paid From", type: "ref", ref: "accounts" },
                { name: "Card ID", label: "Card", type: "ref", ref: "cards", hint: "Optional: which card on that account" },
                { name: "Loan ID", label: "Loan", type: "ref", ref: "loans", readOnly: true, hint: "Set by the loan: this is its payment bill" },
-               { name: "Pays Account ID", label: "Pays account", type: "ref", ref: "accounts", readOnly: true, hint: "Set by the account: this is its payment bill" },
+               { name: "Pays Account ID", label: "Pays account", type: "ref", ref: "accounts", hint: "Makes this the payment bill for that account (credit card, loan…)" },
                { name: "Plan ID", label: "Saving Toward", type: "ref", ref: "plans", hint: "Payments add to this goal's saved amount" },
                { name: "Reminder", label: "Reminder task", type: "bool", hint: "A task for each payment (Tasks)" },
                { name: "Reminder To", type: "users", default: "USR-1", hint: "Each person gets a task; ticking any one marks the bill paid" },
@@ -168,15 +168,10 @@ function financialDef_() {
                { name: "Account Last 4", label: "Account – last 4 (and suffix)", type: "text", asText: true, hint: "e.g. 1234, or 1234 S:00 / 1234 C:01 when accounts share the last 4" },
                { name: "Credit Limit", type: "money", hint: "Credit cards" },
                { name: "Statement Day", type: "number", hint: "Day of the month the statement closes" },
-               { name: "Payment Due Day", type: "number", hint: "Day of the month payment is due" },
+               { name: "Payment Due Day", type: "number", hint: "Day of the month payment is due (once the account has a payment bill, the bill's dates are used)" },
                { name: "APR", label: "APR %", type: "percent" },
                { name: "Balance", type: "money", hint: "Optional, typed in by hand" },
                { name: "Balance Date", label: "Balance as of", type: "date" },
-               { name: "Payment Bill", label: "Add a payment bill", type: "bool", hint: "A monthly bill that pays this account (credit card, loan…), made from these details when you save" },
-               { name: "Bill ID", label: "Bill", type: "ref", ref: "bills", hint: "Leave on “New bill” to make one from this account, or pick a bill you already have" },
-               { name: "Payment Amount", type: "money", hint: "Default amount each month" },
-               { name: "Payment Paid From", type: "ref", ref: "accounts" },
-               { name: "Payment Autopay", label: "Autopay", type: "bool" },
                { name: "Notes", type: "longtext", hint: "No full account numbers or passwords" }
             ] },
          // Credit limit history: one row per limit (when it changed, to what, why). The account's
@@ -644,19 +639,6 @@ function finBeforeSave_(tableKey, values, before, user, req) {
    if (tableKey === "accounts" && "Account Last 4" in values && String(values["Account Last 4"]).length > 30) throw coreError_("INVALID", "Account – last 4 is too long (30 characters at most).");
    if (tableKey === "accounts") {
       dayOfMonth("Statement Day"); dayOfMonth("Payment Due Day");
-      // Payment bill: picking an existing bill turns it on; the bill can't belong to a loan, goal or other account.
-      if ("Bill ID" in values && values["Bill ID"] && (!before || values["Bill ID"] !== before["Bill ID"])) {
-         values["Payment Bill"] = true;
-         const b = vehFind_(def, "bills", values["Bill ID"]);
-         const owner = b && (b["Loan ID"] ? "a loan" : modRows_(def, "plans").some(p => p["Bill ID"] === b["Bill ID"]) ? "a goal" :
-            (b["Pays Account ID"] && b["Pays Account ID"] !== (before || {})["Account ID"]) ? "another account" : "");
-         if (owner) throw coreError_("INVALID", "That bill already belongs to " + owner + ".");
-         const m2 = Object.assign({}, before || {}, values);
-         if (b && (m2["Payment Amount"] === "" || m2["Payment Amount"] === undefined)) values["Payment Amount"] = b["Amount"];
-         if (b && !m2["Payment Paid From"] && b["Account ID"]) values["Payment Paid From"] = b["Account ID"];
-         if (b && !("Payment Autopay" in values) && !(before || {})["Payment Autopay"]) values["Payment Autopay"] = b["Autopay"] === true;
-         if (b && !m2["Payment Due Day"]) values["Payment Due Day"] = +finIso_(b["Start Date"]).slice(8, 10) || "";
-      }
       // A changed credit limit asks when and why (it goes in the limit history).
       if (before && "Credit Limit" in values && finLimitNum_(values["Credit Limit"]) !== finLimitNum_(before["Credit Limit"]) && finLimitNum_(values["Credit Limit"]) !== null && req && !req._finLimitSync) {
          if (req.limitChange === undefined) throw coreError_("CONFIRM", "When and why did the limit change?", {
@@ -668,11 +650,19 @@ function finBeforeSave_(tableKey, values, before, user, req) {
          req._finLimit = { date: lc.date || vehToday_(), reason: String(lc.reason || "").slice(0, 100), notes: String(lc.notes || "").slice(0, 500), from: finLimitNum_(before["Credit Limit"]) };
       }
       if (!before && req && finLimitNum_(values["Credit Limit"]) !== null) req._finLimit = { date: vehToday_(), reason: "Account opened", notes: "", from: null };
-      const m = Object.assign({}, before || {}, values);
-      if (m["Payment Bill"] === true) {
-         if (!(Number(m["Payment Due Day"]) >= 1)) throw coreError_("INVALID", "Payment bill: enter the Payment Due Day.");
-         if (!(Number(m["Payment Amount"]) > 0)) throw coreError_("INVALID", "Payment bill: enter the payment amount.");
-      }
+   }
+   // A loan's or goal's bill keeps to the frequencies the loan or goal can take.
+   if (tableKey === "bills" && before && !(req && req._fromOwner) && "Frequency" in values) {
+      if (before["Loan ID"] && ["Monthly", "Every 2 weeks", "Weekly"].indexOf(values["Frequency"]) === -1) throw coreError_("INVALID", "A loan payment can be Monthly, Every 2 weeks or Weekly.");
+      if (modRows_(def, "plans").some(p => p["Bill ID"] === before["Bill ID"]) && ["One-time", "Twice a month", "Every N months"].indexOf(values["Frequency"]) !== -1) throw coreError_("INVALID", "A goal's automatic transfer can't be " + values["Frequency"] + ".");
+   }
+   // One payment bill per account; a loan's or goal's own bill can't also pay an account.
+   if (tableKey === "bills" && merged["Pays Account ID"] && (!before || merged["Pays Account ID"] !== before["Pays Account ID"])) {
+      const acct = vehFind_(def, "accounts", merged["Pays Account ID"]);
+      if (!acct) throw coreError_("INVALID", "Pick the account this bill pays.");
+      const myId = before ? before["Bill ID"] : "";
+      const other = modRows_(def, "bills").find(b => b["Pays Account ID"] === merged["Pays Account ID"] && b["Bill ID"] !== myId);
+      if (other) throw coreError_("INVALID", other["Bill ID"] + " " + other["Name"] + " is already the payment bill for " + acct["Nickname"] + ".");
    }
    if (tableKey === "cards") last4("Last 4");
    if (tableKey === "promos" && merged["Purchase Date"] && merged["Promo End Date"] && finIso_(merged["Promo End Date"]) < finIso_(merged["Purchase Date"])) throw coreError_("INVALID", "The promo end date is before the purchase date.");
@@ -708,6 +698,7 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
       modForget_(def, K.entries); modForget_(def, K.items);
       const touched = finSyncKind_(def, tableKey, user, id);
       if (tableKey === "bills") finRemind_(def, touched, user, id);
+      if (tableKey === "bills" && !(req && req._fromOwner)) finBillToOwner_(def, id, values, user);
       return;
    }
    if (tableKey === "entries") {
@@ -717,7 +708,6 @@ function finAfterSave_(tableKey, id, values, before, user, req) {
    }
    if (tableKey === "loans") finLoanBill_(def, id, user);
    if (tableKey === "plans") finPlanBill_(def, id, user);
-   if (tableKey === "accounts" && FIN_ACCOUNT_BILL_FIELDS.some(n => n in values)) finAccountBill_(def, id, user);
    if (tableKey === "accounts" && "Balance" in values && finLimitNum_(values["Balance"]) !== null && (!before || finLimitNum_(before["Balance"]) !== finLimitNum_(values["Balance"]) || ("Balance Date" in values && finIso_(values["Balance Date"]) !== finIso_(before["Balance Date"])))) {
       const a = Object.assign({}, before || {}, values);
       finBalLog_(def, id, finIso_(a["Balance Date"]) || vehToday_(), values["Balance"], user);
@@ -872,12 +862,6 @@ function finAfterDelete_(tableKey, row, user) {
    if (tableKey === "entries" && row["Reminder Task"] && finTasksOn_()) {
       try { finRemoveReminders_(row["Entry ID"], user); } catch (e) { console.warn(e); }
    }
-   // A deleted payment bill comes off its account (the account's payment bill is turned off).
-   if (tableKey === "bills" && row["Pays Account ID"]) {
-      const a = modRows_(def, "accounts", true).find(x => x["Account ID"] === row["Pays Account ID"] && x["Bill ID"] === row["Bill ID"]);
-      if (a) coreWriteChanges_(modSheet_(def, def.tables.accounts), a._row, a, { "Bill ID": "", "Payment Bill": false });
-      modForget_(def, "accounts");
-   }
    if ((tableKey === "loans" || tableKey === "plans") && row["Bill ID"]) {
       const bill = modRows_(def, "bills").find(b => b["Bill ID"] === row["Bill ID"]);
       if (bill) finRetireBill_(def, bill, user);
@@ -927,8 +911,10 @@ function finUpsertOwnedBill_(def, ownerTable, owner, values, user) {
       finAfterSave_("bills", id, values, null, user, {});
       return id;
    }
-   const req = { updateFuture: true };
-   const v = finBeforeSave_("bills", Object.assign({}, values), bill, user, req);
+   const req = { updateFuture: true, _fromOwner: true };
+   // Name, group and category are the person's to change in Bills once the bill exists.
+   const keep = Object.assign({}, values); delete keep["Name"]; delete keep["Group"]; delete keep["Category"];
+   const v = finBeforeSave_("bills", keep, bill, user, req);
    modChange_(def, "bills", bill, v, user, "Kept in step with " + owner[def.tables[ownerTable].id]);
    finAfterSave_("bills", bill["Bill ID"], v, bill, user, req);
    return bill["Bill ID"];
@@ -956,33 +942,35 @@ function finLoanBill_(def, loanId, user) {
       "Account ID": loan["Account ID"] || "", "Loan ID": loanId
    }, user);
 }
-// An account's payment bill (credit card, loan…): monthly on the Payment Due Day, for the payment
-// amount, paid from the chosen account. Turning it off unlinks the bill (it isn't deleted).
-const FIN_ACCOUNT_BILL_FIELDS = ["Payment Bill", "Bill ID", "Payment Amount", "Payment Paid From", "Payment Autopay", "Payment Due Day", "Nickname"];
-function finAccountBill_(def, accountId, user) {
-   modForget_(def, "accounts");
-   const a = modRows_(def, "accounts").find(x => x["Account ID"] === accountId);
-   if (!a) return;
-   const bill = a["Bill ID"] ? modRows_(def, "bills").find(b => b["Bill ID"] === a["Bill ID"]) : null;
-   if (a["Payment Bill"] !== true) {
-      if (bill && bill["Pays Account ID"] === accountId) modChange_(def, "bills", bill, { "Pays Account ID": "" }, user, "Unlinked from " + accountId);
-      if (a["Bill ID"]) coreWriteChanges_(modSheet_(def, def.tables.accounts), a._row, a, { "Bill ID": "" });
-      modForget_(def, "accounts");
-      return;
-   }
-   const day = Math.round(Number(a["Payment Due Day"]));
-   const onDay = (y, m) => { const last = new Date(y, m, 0).getDate(); return y + "-" + String(m).padStart(2, "0") + "-" + String(Math.min(day, last)).padStart(2, "0"); };
-   let start = bill ? finIso_(bill["Start Date"]) : "";
-   if (!start || +start.slice(8, 10) !== day) {
-      const t = vehToday_(); let y = +t.slice(0, 4), m = +t.slice(5, 7);
-      start = onDay(y, m);
-      if (start < t) { m++; if (m > 12) { m = 1; y++; } start = onDay(y, m); }
-   }
-   const values = { "Amount": finRound_(a["Payment Amount"]), "Frequency": "Monthly", "Start Date": coreDate_(start), "Autopay": a["Payment Autopay"] === true,
-      "Account ID": a["Payment Paid From"] || "", "Pays Account ID": accountId };
-   if (bill && bill["Card ID"]) { const card = vehFind_(def, "cards", bill["Card ID"]); if (!card || card["Account ID"] !== values["Account ID"]) values["Card ID"] = ""; }
-   if (!bill) Object.assign(values, { "Name": a["Nickname"] + " payment", "Group": "Expenses", "Category": a["Kind"] === "Credit Card" ? "Credit Card" : a["Kind"] === "Loan" ? "Loan" : "" });
-   finUpsertOwnedBill_(def, "accounts", a, values, user);
+// A loan's payment bill or a goal's transfer bill changed in Bills: the same fields change on the
+// loan or goal (one set of values, editable in either place).
+const FIN_BILL_TO_LOAN = { "Amount": "Payment", "Frequency": "Payment Frequency", "Start Date": "First Payment Date", "Autopay": "Autopay", "Account ID": "Account ID" };
+const FIN_BILL_TO_PLAN = { "Amount": "Transfer Amount", "Frequency": "Transfer Frequency", "Start Date": "First Transfer Date", "Account ID": "Transfer Account ID" };
+function finBillToOwner_(def, billId, values, user) {
+   modForget_(def, "bills");
+   const b = modRows_(def, "bills").find(x => x["Bill ID"] === billId);
+   if (!b) return;
+   const push = (table, map, owner) => {
+      const ch = {};
+      Object.keys(map).forEach(k => { if (k in values) ch[map[k]] = k === "Start Date" ? coreDate_(finIso_(b[k])) : b[k]; });
+      if (Object.keys(ch).length) { modChange_(def, table, owner, ch, user, "Kept in step with " + billId); modForget_(def, table); }
+   };
+   const loan = b["Loan ID"] ? modRows_(def, "loans").find(l => l["Loan ID"] === b["Loan ID"]) : null;
+   if (loan) push("loans", FIN_BILL_TO_LOAN, loan);
+   const plan = modRows_(def, "plans").find(p => p["Bill ID"] === billId);
+   if (plan) push("plans", FIN_BILL_TO_PLAN, plan);
+}
+// Setup: payment bills made by the old account form are linked from the bill side (the bill is now
+// where an account's payment amount, dates, autopay and paid-from live).
+function finPayBillLink_(def, owner) {
+   let n = 0;
+   const bills = modRows_(def, "bills");
+   modRows_(def, "accounts").forEach(a => {
+      if (a["Payment Bill"] !== true || !a["Bill ID"]) return;
+      const b = bills.find(x => x["Bill ID"] === a["Bill ID"]);
+      if (b && b["Pays Account ID"] !== a["Account ID"] && !bills.some(x => x["Pays Account ID"] === a["Account ID"])) { modChange_(def, "bills", b, { "Pays Account ID": a["Account ID"] }, owner, "Linked to " + a["Account ID"]); n++; }
+   });
+   return "Payment bills linked: " + n;
 }
 // A goal with an automatic transfer has its own savings bill (on autopay), so each transfer adds to Saved to date.
 function finPlanBill_(def, planId, user) {
@@ -1515,6 +1503,7 @@ function financialSetup() {
    out.push(financialUpgrade_(def, owner));
    out.push(finLimitSeed_(def, owner));
    out.push(finBalSeed_(def, owner));
+   out.push(finPayBillLink_(def, owner));
    // Last 4 columns as plain text, so leading zeros stay (0123, not 123).
    modTextColumn_(def, "cards", "Last 4"); modTextColumn_(def, "accounts", "Account Last 4");
    out.push("Last 4 columns are plain text");

@@ -1527,3 +1527,10 @@ label.vc-nofile { cursor: pointer; gap: 6px; text-align: center; font-size: 13px
 .fin-bu-in label { flex: 1; min-width: 0; }
 .fin-bu-in input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; }
 @media (prefers-color-scheme: dark) { .fin-util-warn { color: #ffb366; } }
+
+a.fin-pays-row { color: inherit; text-decoration: none; }
+a.fin-pays-row:active { background: var(--surface-2); }
+.fin-pays-name em { font-style: normal; font-size: 12px; color: var(--muted); }
+.fin-pays-none { display: block; padding: 6px 0 2px; font-size: 13px; }
+.fin-pays-row .link-btn { padding: 0; font-size: 13px; }
+.fin-paybill .link-btn { padding: 0 0 0 6px; font-size: 13px; }

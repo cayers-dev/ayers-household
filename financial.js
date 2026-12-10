@@ -89,13 +89,29 @@
   // "Visa ••1234 · Chris"
   const cardLabel = c => [(c["Network"] ? c["Network"] + " " : "") + "••" + c["Last 4"], c["Cardholder"] ? M.userName(ctx, c["Cardholder"]) : ""].filter(Boolean).join(" · ");
   const instName = id => { const i = byId("institutions", id); return i ? i["Name"] : ""; };
-  const OWNED_FIELDS = ["Name", "Amount", "Frequency", "Every N Months", "Start Date", "Second Day", "End Date", "Autopay", "Account ID", "Card ID", "Loan ID", "Plan ID", "Pays Account ID"];
   // Which loan or goal a bill belongs to (its payment / automatic transfer), as a sentence.
   function ownedBy(b) {
-    if (b["Loan ID"]) { const l = byId("loans", b["Loan ID"]); return "This is the payment bill for " + (l ? l["Loan ID"] + " " + l["Name"] : b["Loan ID"]) + ". Change its amount and dates on the loan."; }
-    if (b["Pays Account ID"]) { const a = byId("accounts", b["Pays Account ID"]); return "This is the payment bill for " + (a ? a["Account ID"] + " " + a["Nickname"] : b["Pays Account ID"]) + ". Change its amount, due day and Paid From on the account."; }
+    if (b["Loan ID"]) { const l = byId("loans", b["Loan ID"]); return "This is the payment bill for " + (l ? l["Loan ID"] + " " + l["Name"] : b["Loan ID"]) + ". Changes here change the loan too, and the reverse."; }
+    if (b["Pays Account ID"]) { const a = byId("accounts", b["Pays Account ID"]); return "This is the payment bill for " + (a ? a["Account ID"] + " " + a["Nickname"] : b["Pays Account ID"]) + "."; }
     const p = rows("plans").find(x => x["Bill ID"] === b["Bill ID"]);
-    return p ? "This is the automatic transfer for " + p["Plan ID"] + " " + p["Goal"] + ". Change it on the goal." : "";
+    return p ? "This is the automatic transfer for " + p["Plan ID"] + " " + p["Goal"] + ". Changes here change the goal too, and the reverse." : "";
+  }
+  // An account's payment bill (the bill whose Pays account is this account).
+  const payBill = a => rows("bills").find(b => b["Pays Account ID"] === a["Account ID"] && !b["Deleted"]) || null;
+  // The day of the month a payment is due: from the payment bill when there is one, else the account's due day.
+  const payDay = a => { const b = payBill(a); return b && String(b["Start Date"] || "").length >= 10 && ["Monthly", "Every N months"].indexOf(b["Frequency"]) !== -1 ? +String(b["Start Date"]).slice(8, 10) : Number(a["Payment Due Day"]) || 0; };
+  // The one bill form, opened from an account: linked to it and filled in from what the account knows.
+  function addPayBill(a) {
+    const day = Number(a["Payment Due Day"]), t = new Date();
+    let start = "";
+    if (day >= 1 && day <= 31) {
+      let y = t.getFullYear(), m = t.getMonth();
+      const on = () => { const last = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(day, last)); };
+      let d = on(); if (M.isoDay(d) < M.isoDay(t)) { m++; d = on(); }
+      start = M.isoDay(d);
+    }
+    M.recordForm(ctx, "bills", "", { title: "Add bill · " + a["Nickname"], hide: ["Pays Account ID", "Loan ID", "Plan ID"],
+      prefill: { "Pays Account ID": a["Account ID"], "Name": a["Nickname"] + " payment", "Group": "Expenses", "Category": a["Kind"] === "Credit Card" ? "Credit Card" : a["Kind"] === "Loan" ? "Loan" : "", "Frequency": "Monthly", "Start Date": start } });
   }
   const bar = p => '<div class="fin-bar"><span style="width:' + Math.round(Math.max(0, Math.min(1, p || 0)) * 100) + '%"></span></div>';
 
@@ -135,11 +151,12 @@
     singular: t => ({ bills: "bill", income: "income source", entries: "bill entry", deposits: "income entry", loans: "loan", loanpays: "loan payment",
       accounts: "account", institutions: "institution", cards: "card", limits: "limit change", balhist: "balance entry", promos: "promo", promopays: "promo payment", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
     formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] }, balhist: { hide: ["Account ID"] }, promopays: { hide: ["Promo ID"] } }[t] || {}),
-    // A bill made by a loan or a goal: its amount and schedule come from there.
-    hideField: (t, name, values, row) => (t === "bills" && row && ownedBy(row) && OWNED_FIELDS.indexOf(name) !== -1 && !(row["Pays Account ID"] && name === "Name")) ||
-      (t === "bills" && name === "Pays Account ID" && !(row && row["Pays Account ID"])),
+    // A loan's or goal's bill: every field is editable here (it keeps the loan or goal in step); only
+    // the link itself is set on the loan or goal. An account with a payment bill uses the bill's dates.
+    hideField: (t, name, values, row) => (t === "bills" && row && (row["Loan ID"] || rows("plans").some(p => p["Bill ID"] === row["Bill ID"])) && ["Pays Account ID", "Plan ID"].indexOf(name) !== -1) ||
+      (t === "accounts" && name === "Payment Due Day" && row && !!payBill(row)),
     // Paid From: only the account kinds an admin picked (Financial ▸ Dropdown lists).
-    refFilter: (f, r) => !(f.ref === "accounts" && (f.label === "Paid From" || f.name === "Payment Paid From")) || !Array.isArray(D().paidFromKinds) || D().paidFromKinds.indexOf(r["Kind"]) !== -1,
+    refFilter: (f, r) => !(f.ref === "accounts" && f.label === "Paid From") || !Array.isArray(D().paidFromKinds) || D().paidFromKinds.indexOf(r["Kind"]) !== -1,
     onFormReady: (t, form, row) => {
       const fieldOf = n => { const el = form.querySelector('[name="' + n + '"]'); return el && el.closest(".field"); };
       if (t === "bills") {
@@ -158,40 +175,14 @@
         if (row && ownedBy(row)) form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", '<p class="hint fin-owned">' + esc(ownedBy(row)) + '</p>');
       }
       if (t === "accounts") {
-        // Payment bill: its fields show when it's ticked; "Use an existing bill" lists bills that don't
-        // already belong to a loan, a goal or another account.
-        const billSel = form.querySelector('select[name="Bill ID"]'), me = row ? row["Account ID"] : "";
-        if (billSel) $$("option", billSel).forEach(o => {
-          if (!o.value) { o.textContent = "＋ New bill from this account"; return; }
-          if (o.value === "__new__") { o.remove(); return; }
-          const b = byId("bills", o.value);
-          if (b && (b["Loan ID"] || rows("plans").some(p => p["Bill ID"] === b["Bill ID"]) || (b["Pays Account ID"] && b["Pays Account ID"] !== me))) o.remove();
-        });
         const sync = () => {
-          const k = (form.querySelector('[name="Kind"]') || {}).value, pb = (form.querySelector('[name="Payment Bill"]') || {}).checked;
+          const k = (form.querySelector('[name="Kind"]') || {}).value;
           ["Credit Limit"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = k !== "Credit Card"; });
           ["Statement Day", "APR"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = !(k === "Credit Card" || k === "Loan"); });
-          const due = fieldOf("Payment Due Day"); if (due) due.hidden = !(k === "Credit Card" || k === "Loan" || pb);
-          ["Bill ID", "Payment Amount", "Payment Paid From", "Payment Autopay"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = !pb; });
-          // New bill: shows what will be made from this account's details.
-          const bf = fieldOf("Bill ID");
-          if (bf) {
-            let pv = bf.querySelector(".fin-billpv");
-            if (!pv) { bf.insertAdjacentHTML("beforeend", '<p class="hint fin-billpv"></p>'); pv = bf.querySelector(".fin-billpv"); }
-            const v = n => (form.querySelector('[name="' + n + '"]') || {}).value || "";
-            const nick = v("Nickname").trim(), amt = Number(v("Payment Amount")), day = Number(v("Payment Due Day"));
-            const from = byId("accounts", v("Payment Paid From")), auto = (form.querySelector('[name="Payment Autopay"]') || {}).checked;
-            const ord = n => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
-            const isNew = pb && billSel && !billSel.value;
-            pv.hidden = !isNew;
-            if (isNew) pv.innerHTML = "New bill: <b>" + esc((nick || "This account") + " payment") + "</b> · " +
-              (amt > 0 ? esc(money(amt)) : "amount needed") + " monthly · " + (day >= 1 && day <= 31 ? "due the " + ord(Math.round(day)) : "due day needed") +
-              (from ? " · from " + esc(from["Nickname"]) : "") + (auto ? " · autopay" : "") + ". You can change it on the bill afterwards.";
-          }
+          const due = fieldOf("Payment Due Day"); if (due && !(row && payBill(row))) due.hidden = !(k === "Credit Card" || k === "Loan");
         };
-        form.addEventListener("input", sync);
-        if (billSel) billSel.addEventListener("change", () => { const cb = form.querySelector('[name="Payment Bill"]'); if (billSel.value && cb) cb.checked = true; sync(); });
         form.addEventListener("change", sync); sync();
+        if (row && payBill(row)) form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", '<p class="hint fin-owned">Payment: ' + esc(payBill(row)["Bill ID"] + " " + payBill(row)["Name"]) + ' — change its amount, dates, autopay and Paid From on the bill.</p>');
       }
       if (t === "plans") {
         const sync = () => {
@@ -743,7 +734,7 @@
   function promoBillHtml(a) {
     const need = promoNeed(a);
     if (!need.total) return "";
-    const pay = a["Payment Bill"] === true && Number(a["Payment Amount"]) > 0 ? Number(a["Payment Amount"]) : 0;
+    const pb = payBill(a), pay = pb && Number(pb["Amount"]) > 0 ? Number(pb["Amount"]) : 0;
     const short = pay && pay + 0.005 < need.total;
     return '<div class="sub' + (short ? " fin-util-warn" : "") + '">' + esc("Promos need " + money(need.total) + "/mo" + (pay ? (short ? " — the " + money(pay) + " payment bill is " + money(need.total - pay) + " short" : " — the " + money(pay) + " payment bill covers it") : "")) + '</div>';
   }
@@ -810,8 +801,10 @@
       return '<div class="fin-acct' + (act(a) ? "" : " dim") + '"><div class="list-item"><span class="thumb">' + IC.account + '</span>' +
         '<div class="body"><div class="title" role="button" tabindex="0" data-mod-edit="accounts" data-id="' + esc(a["Account ID"]) + '">' + esc(a["Nickname"]) + '</div>' +
         (open(k) ? '<div class="sub">' + esc(sub) + '</div>' + (a["Balance"] !== "" && a["Balance"] !== undefined ? '<div class="sub">' + esc("Balance " + money(a["Balance"]) + (a["Balance Date"] ? " as of " + day(a["Balance Date"]) : "")) + '</div>' : "") +
-          (a["Payment Bill"] === true && a["Bill ID"] && byId("bills", a["Bill ID"]) ? '<div class="sub">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(a["Bill ID"]) + '">' + esc(byId("bills", a["Bill ID"])["Name"]) + '</a>' +
-            esc(" · " + money(a["Payment Amount"]) + " due the " + ord(Number(a["Payment Due Day"])) + (a["Payment Autopay"] === true ? " · Autopay" : "")) + '</div>' : "") +
+          (() => { const b = payBill(a);
+            if (b) return '<div class="sub fin-paybill">Payment bill: <a href="#/financial/bill/' + encodeURIComponent(b["Bill ID"]) + '">' + esc(b["Name"]) + '</a>' + esc(" · " + money(b["Amount"]) + " · " + freqText(b) + (b["Autopay"] === true ? " · Autopay" : "")) +
+              (can("bills", "edit", b) ? ' <button type="button" class="link-btn" data-mod-edit="bills" data-id="' + esc(b["Bill ID"]) + '">Edit bill</button>' : "") + '</div>';
+            return can("bills", "add") && ["Credit Card", "Loan", "Other"].indexOf(a["Kind"]) !== -1 ? '<div class="sub fin-paybill">No payment bill <button type="button" class="link-btn" data-fin="add-paybill" data-id="' + esc(a["Account ID"]) + '">+ Add bill</button></div>' : ""; })() +
           (a["Kind"] === "Credit Card" || rows("limits").some(r => r["Account ID"] === a["Account ID"]) ? limitHistoryHtml(a) : "") +
           promoBillHtml(a) +
           (["Credit Card", "Loan", "Other"].indexOf(a["Kind"]) !== -1 || rows("promos").some(r => r["Account ID"] === a["Account ID"]) ? promosHtml(a) : "") +
@@ -868,7 +861,7 @@
       const short = d => { const iso = String(d || "").slice(0, 10); return iso && iso.slice(0, 4) === String(new Date().getFullYear()) ? M.fmtDay(iso, { weekday: undefined }) : day(iso); };
       const asOf = a => !has(a) ? '<span class="fin-stale">No balance yet</span>' : stale(a) ? '<span class="fin-stale">as of ' + esc(short(a["Balance Date"]) || "?") + ' · update</span>' : "as of " + esc(short(a["Balance Date"]));
       const editAttrs = a => can("accounts", "edit") ? ' role="button" tabindex="0" data-mod-edit="accounts" data-id="' + esc(a["Account ID"]) + '"' : "";
-      const subOf = a => [esc(a["Kind"]), a["Account Last 4"] ? esc("••" + a["Account Last 4"]) : "", asOf(a), a["Payment Due Day"] ? esc("due the " + ord(Number(a["Payment Due Day"]))) : ""].filter(Boolean).join(" · ");
+      const subOf = a => [esc(a["Kind"]), a["Account Last 4"] ? esc("••" + a["Account Last 4"]) : "", asOf(a), payDay(a) ? esc("due the " + ord(payDay(a))) : ""].filter(Boolean).join(" · ");
       const rowHtml = (a, k) => {
         const owe = k === "cards" || k === "loans";
         const amt = '<b class="fin-bal-amt' + (owe && bal(a) > 0.005 ? " neg" : "") + '">' + (has(a) ? money(bal(a)) : "—") + '</b>';
@@ -895,25 +888,29 @@
           '<span class="fin-chev' + (shut ? "" : " on") + '">' + ICONS.next + '</span><span class="fin-bal-label">' + esc(x.label) + ' <em>' + x.rs.length + '</em></span><span class="fin-bal-sum">' + esc(right) + '</span></button>' +
           (shut ? "" : x.rs.map(a => rowHtml(a, x.k)).join("")) + '</div>';
       };
-      // Payments this month: each account with a due day — its payment bill's entry for this month
-      // (paid or not), else its payment amount; then the next three still to pay.
+      // Payments this month: the payment bills' payments due this month (paid or not), each one a tap
+      // away from its bill. Accounts with no payment this month (no payment bill yet, or one that
+      // starts later) aren't counted or called overdue; one line lists them.
       const paysHtml = (() => {
         const today = D().today || M.isoDay(new Date()), ym = today.slice(0, 7);
-        const lastDay = new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate();
-        const items = accts.filter(a => Number(a["Payment Due Day"]) >= 1).map(a => {
-          const dd = ym + "-" + String(Math.min(Number(a["Payment Due Day"]), lastDay)).padStart(2, "0");
-          const e = a["Bill ID"] ? rows("entries").find(x => x["Bill ID"] === a["Bill ID"] && String(x["Due Date"]).slice(0, 7) === ym) : null;
-          const amt = e ? Number(e["Amount"]) : Number(a["Payment Amount"]) > 0 ? Number(a["Payment Amount"]) : null;
-          return { a: a, date: e ? String(e["Due Date"]).slice(0, 10) : dd, amt: amt, paid: !!(e && e["Status"] === "Paid") };
+        const items = [], none = [];
+        accts.forEach(a => {
+          const b = payBill(a);
+          const es = b ? rows("entries").filter(x => x["Bill ID"] === b["Bill ID"] && !x["Deleted"] && x["Status"] !== "Skipped" && String(x["Due Date"]).slice(0, 7) === ym) : [];
+          es.forEach(e => items.push({ a: a, b: b, e: e, date: String(e["Due Date"]).slice(0, 10), amt: Number(e["Amount"]) || 0, paid: e["Status"] === "Paid" }));
+          if (!es.length && (b || payDay(a))) none.push({ a: a, b: b });
         });
-        if (!items.length) return "";
-        const total = items.reduce((x, i) => x + (i.amt || 0), 0), paid = items.filter(i => i.paid).reduce((x, i) => x + (i.amt || 0), 0);
+        if (!items.length && !none.length) return "";
+        const total = items.reduce((x, i) => x + i.amt, 0), paid = items.filter(i => i.paid).reduce((x, i) => x + i.amt, 0);
         const next = items.filter(i => !i.paid).sort((x, y) => x.date.localeCompare(y.date)).slice(0, 3);
-        const noAmt = items.filter(i => i.amt === null).length;
+        const row = i => '<a class="fin-pays-row' + (i.date < today ? " late" : "") + '" href="#/financial/bill/' + encodeURIComponent(i.b["Bill ID"]) + '"><span>' + esc(M.fmtDay(i.date, { weekday: undefined })) + (i.date < today ? " · overdue" : "") + '</span><span class="fin-pays-name">' + esc(i.a["Nickname"]) + (i.b["Autopay"] === true ? ' <em>autopay</em>' : "") + '</span><b>' + esc(money(i.amt)) + '</b></a>';
+        const noneOpen = !!fin.open["paysnone"];
+        const noneHtml = none.length ? '<button type="button" class="link-btn fin-pays-none" data-fin="toggle" data-key="paysnone" aria-expanded="' + noneOpen + '">' + plural(none.length, "account") + (none.length === 1 ? " isn’t" : " aren’t") + ' billed in the app this month</button>' +
+          (noneOpen ? none.map(n => n.b ? '<a class="fin-pays-row" href="#/financial/bill/' + encodeURIComponent(n.b["Bill ID"]) + '"><span>' + esc(n.b["Start Date"] && String(n.b["Start Date"]).slice(0, 10) > today ? "starts " + M.fmtDay(String(n.b["Start Date"]).slice(0, 10), { weekday: undefined }) : "no payment") + '</span><span class="fin-pays-name">' + esc(n.a["Nickname"]) + '</span><b>' + esc(money(n.b["Amount"])) + '</b></a>'
+            : '<div class="fin-pays-row"><span>no bill</span><span class="fin-pays-name">' + esc(n.a["Nickname"]) + '</span>' + (can("bills", "add") ? '<button type="button" class="link-btn" data-fin="add-paybill" data-id="' + esc(n.a["Account ID"]) + '">+ Add bill</button>' : "") + '</div>').join("") : "") : "";
         return '<div class="card fin-pays"><div class="fin-pays-head"><span>Payments this month</span><b>' + esc(money(total)) + '</b></div>' +
-          '<div class="fin-pays-sub">' + esc(money(paid) + " paid · " + money(total - paid) + " left" + (noAmt ? " · " + plural(noAmt, "account") + " with no payment amount" : "")) + '</div>' +
-          (next.length ? next.map(i => '<div class="fin-pays-row' + (i.date < today ? " late" : "") + '"><span>' + esc(M.fmtDay(i.date, { weekday: undefined })) + (i.date < today ? " · overdue" : "") + '</span><span class="fin-pays-name">' + esc(i.a["Nickname"]) + '</span><b>' + esc(i.amt === null ? "—" : money(i.amt)) + '</b></div>').join("")
-            : '<div class="fin-pays-row"><span>All paid for this month.</span></div>') + '</div>';
+          '<div class="fin-pays-sub">' + esc(money(paid) + " paid · " + money(total - paid) + " left") + '</div>' +
+          (next.length ? next.map(row).join("") : items.length ? '<div class="fin-pays-row"><span>All paid for this month.</span></div>' : "") + noneHtml + '</div>';
       })();
       const hiddenN = allActive.length - accts.length;
       const filterNote = hiddenN ? '<p class="hint fin-filter-note">' + plural(hiddenN, "account") + ' hidden by your choices above. <button type="button" class="link-btn" data-fin="view-reset">Show all</button></p>' : "";
@@ -1249,6 +1246,7 @@
         break;
       }
       case "view-reset": fin.acctView = { who: "", sort: fin.acctView.sort, hideZero: false }; try { localStorage.setItem("hh_fin_acctview", JSON.stringify(fin.acctView)); } catch (x) { /* storage off */ } C.render(); break;
+      case "add-paybill": { const a = byId("accounts", d.id); if (a) addPayBill(a); break; }
       case "add-balhist": {
         const a = byId("accounts", d.id);
         fin.open["b:" + d.id] = true;
