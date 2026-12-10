@@ -11,6 +11,7 @@
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
   const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, acctView: (() => { try { return Object.assign({ who: "", sort: "name", hideZero: false }, JSON.parse(localStorage.getItem("hh_fin_acctview") || "{}")); } catch (e) { return { who: "", sort: "name", hideZero: false }; } })(),
+    buSort: (() => { try { return localStorage.getItem("hh_fin_busort") || "name"; } catch (e) { return "name"; } })(),
     balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
@@ -764,21 +765,34 @@
       (fin.open[k] && hist.length ? '<div class="fin-lim-list">' + (hist.length >= 2 ? '<div class="fin-spark-box">' + sparkline(hist.map(r => Number(r["Balance"]))) + '</div>' : "") + rowsHtml + '</div>' : "") + '</div>';
   }
   // Every active account with a box for its new balance and the statement date; Save changes only those typed in.
+  const BU_SORTS = [["name", "Account A–Z"], ["name-desc", "Account Z–A"], ["high", "Balance high to low"], ["low", "Balance low to high"], ["oldest", "Oldest balance first"], ["kind", "Type"], ["inst", "Institution"]];
   function viewBalUpdate() {
     const today = D().today || M.isoDay(new Date());
+    if (!can("accounts", "edit")) return { title: "Update Balances", back: true, html: '<div class="card"><div class="empty">You can view accounts but not change them.</div></div>' };
+    const sort = BU_SORTS.some(o => o[0] === fin.buSort) ? fin.buSort : "name";
     const accts = rows("accounts").filter(a => a["Active"] !== false && acctShown(a));
-    const order = ["Checking", "Savings", "Credit Card", "Loan"];
-    accts.sort((x, y) => ((order.indexOf(x["Kind"]) + 5) % 9 - (order.indexOf(y["Kind"]) + 5) % 9) || String(x["Nickname"]).localeCompare(String(y["Nickname"])));
-    if (!can("accounts", "edit")) return { title: "Update balances", back: true, html: '<div class="card"><div class="empty">You can view accounts but not change them.</div></div>' };
-    const row = a => '<div class="fin-bu-row" data-id="' + esc(a["Account ID"]) + '"><div class="fin-bu-name"><b>' + esc(a["Nickname"]) + '</b><span>' + esc([a["Kind"], a["Account Last 4"] ? "••" + a["Account Last 4"] : "",
-        acctHasBal(a) ? "now " + money(a["Balance"]) + (a["Balance Date"] ? " as of " + M.fmtDay(String(a["Balance Date"]).slice(0, 10), { weekday: undefined }) : "") : "no balance yet"].filter(Boolean).join(" · ")) + '</span></div>' +
+    const nm = (x, y) => String(x["Nickname"]).localeCompare(String(y["Nickname"]));
+    const bal = a => acctHasBal(a) ? Number(a["Balance"]) || 0 : null;
+    const kinds = ["Checking", "Savings", "Credit Card", "Loan", "Retirement", "Other"];
+    accts.sort({
+      "name": nm, "name-desc": (x, y) => nm(y, x),
+      "high": (x, y) => ((bal(y) === null ? -Infinity : bal(y)) - (bal(x) === null ? -Infinity : bal(x))) || nm(x, y),
+      "low": (x, y) => ((bal(x) === null ? Infinity : bal(x)) - (bal(y) === null ? Infinity : bal(y))) || nm(x, y),
+      "oldest": (x, y) => String(x["Balance Date"] || "").slice(0, 10).localeCompare(String(y["Balance Date"] || "").slice(0, 10)) || nm(x, y),
+      "kind": (x, y) => ((kinds.indexOf(x["Kind"]) + 7) % 7 - (kinds.indexOf(y["Kind"]) + 7) % 7) || nm(x, y),
+      "inst": (x, y) => instName(x["Institution ID"]).localeCompare(instName(y["Institution ID"])) || nm(x, y)
+    }[sort]);
+    const mdY = d => { const s = String(d || "").slice(0, 10); return s.length === 10 ? s.slice(5, 7) + "/" + s.slice(8, 10) + "/" + s.slice(2, 4) : ""; };
+    const row = a => '<div class="fin-bu-row" data-id="' + esc(a["Account ID"]) + '"><div class="fin-bu-name"><b>' + esc(a["Nickname"]) + '</b><span>' +
+        esc([a["Kind"], a["Account Last 4"] ? "••" + a["Account Last 4"] : ""].filter(Boolean).join(" · ")) + '</span>' +
+        '<span class="fin-bu-now">' + (acctHasBal(a) ? '<b>' + esc(money(a["Balance"])) + '</b>' + (a["Balance Date"] ? '<span>' + esc(mdY(a["Balance Date"])) + '</span>' : "") : "No Balance") + '</span></div>' +
       '<div class="fin-bu-in"><label><span class="sr-only">New balance for ' + esc(a["Nickname"]) + '</span><input type="number" step="0.01" inputmode="decimal" placeholder="New balance" data-bu="bal"></label>' +
       '<label><span class="sr-only">As of</span><input type="date" value="' + today + '" max="' + today + '" data-bu="date"></label></div></div>';
-    const html = '<p class="hint">Type the balances from your statements; leave a box empty to keep that account as it is. Each one goes in the account’s balance history.</p>' +
-      (fin.acctView.who ? '<p class="hint">Showing ' + esc(M.userName(ctx, fin.acctView.who)) + '’s accounts (from your Accounts choices).</p>' : "") +
+    const html = '<div class="fin-view-bar"><label><span>Sort</span><select data-fin-bu-sort>' + BU_SORTS.map(o => '<option value="' + o[0] + '"' + (o[0] === sort ? " selected" : "") + '>' + o[1] + '</option>').join("") + '</select></label>' +
+        (fin.acctView.who ? '<span class="hint">' + esc(M.userName(ctx, fin.acctView.who)) + '’s accounts</span>' : "") + '</div>' +
       '<div class="card fin-bu">' + (accts.map(row).join("") || '<div class="empty">No accounts.</div>') + '</div>' +
       '<div class="actions"><button class="btn primary" data-fin="bu-save">Save balances</button><a class="btn" href="#/financial/accounts">Cancel</a></div>';
-    return { title: "Update balances", back: true, html: html };
+    return { title: "Update Balances", back: true, html: html };
   }
 
   // Institutions, each with its accounts; each account with its cards.
@@ -914,7 +928,7 @@
       })();
       const hiddenN = allActive.length - accts.length;
       const filterNote = hiddenN ? '<p class="hint fin-filter-note">' + plural(hiddenN, "account") + ' hidden by your choices above. <button type="button" class="link-btn" data-fin="view-reset">Show all</button></p>' : "";
-      return acctViewBar() + '<div class="section-head fin-bal-headrow"><h3>Balances</h3>' + (can("accounts", "edit") ? '<a class="link-btn fin-bal-upd" href="#/financial/balances">Update balances</a>' : "") + '<button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
+      return acctViewBar() + '<div class="section-head fin-bal-headrow"><h3>Balances</h3>' + (can("accounts", "edit") ? '<a class="link-btn fin-bal-upd" href="#/financial/balances">Update Balances</a>' : "") + '<button type="button" class="link-btn" data-fin="bal-all" data-open="' + (allShut ? "1" : "") + '">' + (allShut ? "Expand all" : "Collapse all") + '</button></div>' +
         filterNote + (tiles.length ? '<div class="fin-bal-tiles">' + tiles.join("") + '</div>' : "") + paysHtml + groups.map(groupHtml).join("") + promoGroup() +
         '<p class="hint">Balances are typed in by hand' + (can("accounts", "edit") ? " — tap an account to update it" : "") + '. Ones older than 30 days show in orange. Accounts turned off aren’t counted.</p>';
     })();
@@ -1336,6 +1350,13 @@
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "financial") return;
     if (t.matches("[data-fin='days']")) { fin.days = +t.value; C.render(); }
+    if (t.matches("[data-fin-bu-sort]")) {
+      // Keep anything already typed in while re-sorting.
+      const typed = {}; $$(".fin-bu-row").forEach(r => typed[r.dataset.id] = [r.querySelector('[data-bu="bal"]').value, r.querySelector('[data-bu="date"]').value]);
+      fin.buSort = t.value; try { localStorage.setItem("hh_fin_busort", t.value); } catch (x) { /* storage off */ }
+      C.render();
+      $$(".fin-bu-row").forEach(r => { const v = typed[r.dataset.id]; if (v) { r.querySelector('[data-bu="bal"]').value = v[0]; r.querySelector('[data-bu="date"]').value = v[1]; } });
+    }
     if (t.matches("[data-fin-view]")) {
       fin.acctView[t.dataset.finView] = t.type === "checkbox" ? t.checked : t.value;
       try { localStorage.setItem("hh_fin_acctview", JSON.stringify(fin.acctView)); } catch (x) { /* storage off */ }
