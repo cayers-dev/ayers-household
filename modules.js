@@ -569,6 +569,8 @@
           catch (err) { toast(err.message, true); }
         }
         if (!row && opts.onCreated) await opts.onCreated(res.id, payload);
+        // A module can follow up on a new record (e.g. Financial opens the bill form for a new account).
+        if (!row && ctx.afterCreate) { const fe = formEl; setTimeout(() => ctx.afterCreate(table, res.id, payload, fe), 350); }
         if (opts.onSaved) opts.onSaved(res);
         return true;
       }

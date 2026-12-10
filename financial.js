@@ -151,6 +151,10 @@
     },
     singular: t => ({ bills: "bill", income: "income source", entries: "bill entry", deposits: "income entry", loans: "loan", loanpays: "loan payment",
       accounts: "account", institutions: "institution", cards: "card", limits: "limit change", balhist: "balance entry", promos: "promo", promopays: "promo payment", plans: "goal", options: "option", lists: "list value" }[t] || "entry"),
+    afterCreate: (t, id, values, form) => {
+      const cb = form && form.querySelector("[data-fin-addbill]");
+      if (t === "accounts" && cb && cb.checked && !cb.closest("[hidden]")) addPayBill(Object.assign({}, values, { "Account ID": id }));
+    },
     formOpts: t => ({ entries: { hide: ["Bill ID"] }, deposits: { hide: ["Income ID"] }, loanpays: { hide: ["Loan ID"] }, limits: { hide: ["Account ID"] }, balhist: { hide: ["Account ID"] }, promopays: { hide: ["Promo ID"] } }[t] || {}),
     // A loan's or goal's bill: every field is editable here (it keeps the loan or goal in step); only
     // the link itself is set on the loan or goal. An account with a payment bill uses the bill's dates.
@@ -176,8 +180,15 @@
         if (row && ownedBy(row)) form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", '<p class="hint fin-owned">' + esc(ownedBy(row)) + '</p>');
       }
       if (t === "accounts") {
+        // A new account: "Add a payment bill next" opens the bill form, linked to it, once it's saved.
+        if (!row && can("bills", "add")) {
+          const notes = fieldOf("Notes");
+          const html = '<div class="field fin-addbill"><label class="check"><input type="checkbox" data-fin-addbill> Add a payment bill next</label><p class="hint">Opens the bill form for this account after it’s added (amount, due date, autopay, Paid From).</p></div>';
+          if (notes) notes.insertAdjacentHTML("beforebegin", html); else form.querySelector(".sheet-body").insertAdjacentHTML("beforeend", html);
+        }
         const sync = () => {
           const k = (form.querySelector('[name="Kind"]') || {}).value;
+          const ab = form.querySelector(".fin-addbill"); if (ab) ab.hidden = ["Credit Card", "Loan", "Other"].indexOf(k) === -1;
           ["Credit Limit"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = k !== "Credit Card"; });
           ["Statement Day", "APR"].forEach(n => { const x = fieldOf(n); if (x) x.hidden = !(k === "Credit Card" || k === "Loan"); });
           const due = fieldOf("Payment Due Day"); if (due && !(row && payBill(row))) due.hidden = !(k === "Credit Card" || k === "Loan");
