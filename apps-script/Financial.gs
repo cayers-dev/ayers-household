@@ -136,8 +136,6 @@ function financialDef_() {
                { name: "Balance Date", label: "Current Balance as of", type: "date" },
                { name: "Vehicle ID", label: "Vehicle", type: "text", hint: "Shows the loan on that vehicle (for people who can see Loans)" },
                { name: "Paid Off Date", type: "date" },
-               { name: "Remaining", label: "Remaining balance", type: "money", readOnly: true },
-               { name: "Bill ID", label: "Payment bill", type: "text", readOnly: true },
                { name: "Notes", type: "longtext" }
             ] },
          loanpays: { tab: "Loan Payments", label: "Loan Payments", id: "Loan Payment ID", prefix: "LNP-", kind: "record", area: "loans",
@@ -260,7 +258,6 @@ function financialDef_() {
                { name: "Plan ID", label: "Plan", type: "ref", ref: "plans", required: true },
                { name: "Option", type: "text", required: true, hint: "e.g. Signature (1) Deluxe (4)" },
                { name: "Chosen", type: "bool" },
-               { name: "Total", type: "money", readOnly: true },
                { name: "Notes", type: "longtext" }
             ] },
          optlines: { tab: "Option Lines", label: "Option Lines", id: "Line ID", prefix: "OPL-", kind: "record", area: "plans", hardDelete: true,
@@ -498,7 +495,6 @@ function finSyncAll_(def, user) {
    const billIds = finSyncKind_(def, "bills", user);
    finSyncKind_(def, "income", user);
    finRemind_(def, billIds, user);
-   finUpdateLoans_(def);
 }
 // Load runs the schedule at most every 10 minutes (and always after a bill or income change).
 function finMaybeSync_(def, user) {
@@ -862,8 +858,8 @@ function finAfterDelete_(tableKey, row, user) {
    if (tableKey === "entries" && row["Reminder Task"] && finTasksOn_()) {
       try { finRemoveReminders_(row["Entry ID"], user); } catch (e) { console.warn(e); }
    }
-   if ((tableKey === "loans" || tableKey === "plans") && row["Bill ID"]) {
-      const bill = modRows_(def, "bills").find(b => b["Bill ID"] === row["Bill ID"]);
+   if (tableKey === "loans" || (tableKey === "plans" && row["Bill ID"])) {
+      const bill = tableKey === "loans" ? finLoanBillRow_(def, row["Loan ID"]) : modRows_(def, "bills").find(b => b["Bill ID"] === row["Bill ID"]);
       if (bill) finRetireBill_(def, bill, user);
    }
    if (tableKey === "limits" && row["Account ID"]) finLimitSync_(def, row["Account ID"], user);
@@ -898,16 +894,17 @@ function finRetireBill_(def, bill, user) {
    finClearUpcoming_(def, "bills", bill["Bill ID"], user, true);
 }
 // Adds or changes a bill made for a loan or a goal, then makes its schedule.
+// A loan's payment bill is the bill whose Loan ID is the loan (stored once, on the bill).
+const finLoanBillRow_ = (def, loanId) => loanId ? modRows_(def, "bills").find(b => b["Loan ID"] === loanId) || null : null;
 function finUpsertOwnedBill_(def, ownerTable, owner, values, user) {
-   const bill = owner["Bill ID"] ? modRows_(def, "bills").find(b => b["Bill ID"] === owner["Bill ID"]) : null;
+   const bill = ownerTable === "loans" ? finLoanBillRow_(def, owner["Loan ID"]) : owner["Bill ID"] ? modRows_(def, "bills").find(b => b["Bill ID"] === owner["Bill ID"]) : null;
    if (!bill) {
       const groups = modListValues_(def, "Group").map(v => v.value), cats = modListValues_(def, "Category").map(v => v.value);
       values["Group"] = groups.indexOf(values["Group"]) !== -1 ? values["Group"] : (groups[0] || "Expenses");
       if (cats.indexOf(values["Category"]) === -1) values["Category"] = "";
       values["Paid By"] = "Chris"; values["Reminder"] = false; values["Reminder To"] = "USR-1"; values["Reminder Days"] = 3;
       const id = modInsert_(def, "bills", values, user);
-      coreWriteChanges_(modSheet_(def, def.tables[ownerTable]), owner._row, owner, { "Bill ID": id });
-      modForget_(def, ownerTable);
+      if (ownerTable !== "loans") { coreWriteChanges_(modSheet_(def, def.tables[ownerTable]), owner._row, owner, { "Bill ID": id }); modForget_(def, ownerTable); }
       finAfterSave_("bills", id, values, null, user, {});
       return id;
    }
@@ -926,9 +923,8 @@ function finLoanBill_(def, loanId, user) {
    if (!loan) return;
    const pay = finRound_(loan["Payment"]), first = finIso_(loan["First Payment Date"]);
    if (!(pay > 0) || !first) {
-      const old = loan["Bill ID"] ? modRows_(def, "bills").find(b => b["Bill ID"] === loan["Bill ID"]) : null;
+      const old = finLoanBillRow_(def, loanId);
       if (old) finRetireBill_(def, old, user);
-      if (loan["Bill ID"]) coreWriteChanges_(modSheet_(def, def.tables.loans), loan._row, loan, { "Bill ID": "" });
       return;
    }
    const freq = loan["Payment Frequency"] || "Monthly";
@@ -959,18 +955,6 @@ function finBillToOwner_(def, billId, values, user) {
    if (loan) push("loans", FIN_BILL_TO_LOAN, loan);
    const plan = modRows_(def, "plans").find(p => p["Bill ID"] === billId);
    if (plan) push("plans", FIN_BILL_TO_PLAN, plan);
-}
-// Setup: payment bills made by the old account form are linked from the bill side (the bill is now
-// where an account's payment amount, dates, autopay and paid-from live).
-function finPayBillLink_(def, owner) {
-   let n = 0;
-   const bills = modRows_(def, "bills");
-   modRows_(def, "accounts").forEach(a => {
-      if (a["Payment Bill"] !== true || !a["Bill ID"]) return;
-      const b = bills.find(x => x["Bill ID"] === a["Bill ID"]);
-      if (b && b["Pays Account ID"] !== a["Account ID"] && !bills.some(x => x["Pays Account ID"] === a["Account ID"])) { modChange_(def, "bills", b, { "Pays Account ID": a["Account ID"] }, owner, "Linked to " + a["Account ID"]); n++; }
-   });
-   return "Payment bills linked: " + n;
 }
 // A goal with an automatic transfer has its own savings bill (on autopay), so each transfer adds to Saved to date.
 function finPlanBill_(def, planId, user) {
@@ -1034,20 +1018,15 @@ function finLoanAll_(def, today) {
    modRows_(def, "loans").forEach(l => out[l["Loan ID"]] = finLoanStatus_(l, bills, entries, pays, today));
    return out;
 }
-// Keeps the sheet's Remaining column up to date (for anyone reading the sheet itself).
-function finUpdateLoans_(def) {
-   const st = finLoanAll_(def, vehToday_());
-   let n = 0;
-   modRows_(def, "loans").forEach(l => {
-      const s = st[l["Loan ID"]];
-      if (s && (l["Remaining"] === "" || finRound_(l["Remaining"]) !== s.remaining)) { coreWriteChanges_(modSheet_(def, def.tables.loans), l._row, l, { "Remaining": s.remaining }); n++; }
-   });
-   if (n) modForget_(def, "loans");
+// An option's total is the sum of its lines (worked out, not stored).
+function finOptionsWithTotals_(def) {
+   const lines = modRows_(def, "optlines"), sum = {};
+   lines.forEach(l => sum[l["Option ID"]] = (sum[l["Option ID"]] || 0) + (Number(l["Price"]) || 0) * (Number(l["Quantity"]) || 0));
+   return modRows_(def, "options").map(o => Object.assign({}, o, { "Total": finRound_(sum[o["Option ID"]] || 0) }));
 }
-
 function finPlanStatus_(def, today) {
    const bills = modRows_(def, "bills", true), entries = modRows_(def, "entries");
-   const options = modRows_(def, "options");
+   const options = finOptionsWithTotals_(def);
    const out = {};
    modRows_(def, "plans").forEach(p => {
       const pid = p["Plan ID"];
@@ -1246,7 +1225,7 @@ function finLoad_(req, user) {
       out.cards = modRows_(def, "cards").map(c => ({ "Card ID": c["Card ID"], "Account ID": c["Account ID"], "Last 4": c["Last 4"], "Network": c["Network"], "Cardholder": c["Cardholder"], "Status": c["Status"], "Active": c["Active"] }));
    }
    if (see("loans")) { out.loans = modRows_(def, "loans"); out.loanpays = modRows_(def, "loanpays"); out.loanStatus = finLoanAll_(def, today); }
-   if (see("plans")) { out.plans = modRows_(def, "plans"); out.options = modRows_(def, "options"); out.optlines = modRows_(def, "optlines"); out.planStatus = finPlanStatus_(def, today); }
+   if (see("plans")) { out.plans = modRows_(def, "plans"); out.options = finOptionsWithTotals_(def); out.optlines = modRows_(def, "optlines"); out.planStatus = finPlanStatus_(def, today); }
    if (see("reports")) { try { out.report = finReport_(def, req.year); } catch (e) { console.warn("Financial report: " + e); } }
    // Vehicles to link a loan to (names only).
    try {
@@ -1338,7 +1317,7 @@ function finSaveOption_(req, user) {
       if (o) keep[o["Line ID"]] = true;
       lines.push({ old: o, values: v });
    });
-   values["Total"] = finRound_(lines.reduce((s, l) => s + (Number(l.values["Price"]) || 0) * (Number(l.values["Quantity"]) || 0), 0));
+   const total = finRound_(lines.reduce((s, l) => s + (Number(l.values["Price"]) || 0) * (Number(l.values["Quantity"]) || 0), 0));
    let id;
    if (before) { id = before["Option ID"]; modChange_(def, "options", before, values, user); }
    else id = modInsert_(def, "options", values, user);
@@ -1355,7 +1334,7 @@ function finSaveOption_(req, user) {
    const planId = values["Plan ID"] || (before && before["Plan ID"]);
    if ((values["Chosen"] === true)) modRows_(def, "options").filter(o => o["Plan ID"] === planId && o["Option ID"] !== id && o["Chosen"] === true)
       .forEach(o => modChange_(def, "options", o, { "Chosen": false }, user, "Not chosen"));
-   return { id: id, total: values["Total"] };
+   return { id: id, total: total };
 }
 
 // req: { id (bill entry), seasonId?, category, item?, nonBillable?, notes? } -> a Travel Hockey expense.
@@ -1503,7 +1482,6 @@ function financialSetup() {
    out.push(financialUpgrade_(def, owner));
    out.push(finLimitSeed_(def, owner));
    out.push(finBalSeed_(def, owner));
-   out.push(finPayBillLink_(def, owner));
    // Last 4 columns as plain text, so leading zeros stay (0123, not 123).
    modTextColumn_(def, "cards", "Last 4"); modTextColumn_(def, "accounts", "Account Last 4");
    out.push("Last 4 columns are plain text");

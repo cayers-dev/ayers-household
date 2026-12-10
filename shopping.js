@@ -66,7 +66,7 @@
       if (t === "items") { const s = storeFilter(); if (s) d["Store"] = s; }
       return d;
     },
-    hideField: (t, name) => t === "items" && ["Status", "Bought By", "Bought At"].indexOf(name) !== -1,
+    hideField: (t, name) => t === "items" && name === "Status",
     title: (t, r) => t === "items" ? r["Item"] : ctx.refLabel(t, r),
     singular: t => ({ items: "item", lists: "list value" }[t] || "entry"),
     save: async (action, payload, msg) => {
