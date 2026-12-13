@@ -360,7 +360,7 @@
   }
 
   function tabs(vid, on) {
-    const t = [["", "Details", "vehicles"], ["service", "Service", "service"], ["insurance", "Insurance", "insurance"], ["claims", "Claims", "claims"]].filter(x => see(x[2]));
+    const t = [["", "Details", "vehicles"], ["service", "Service", "service"], ["insurance", "Insurance/Registration", "insurance"], ["claims", "Claims", "claims"]].filter(x => see(x[2]));
     return t.length > 1 ? '<div class="segmented vh-tabs">' + t.map(x => '<button class="' + (x[0] === on ? "on" : "") + '" data-vh="tab" data-to="#/vehicles/v/' + encodeURIComponent(vid) + (x[0] ? "/" + x[0] : "") + '">' + x[1] + '</button>').join("") + '</div>' : "";
   }
   const kv = pairs => { const p = pairs.filter(x => x[1] !== "" && x[1] !== undefined && x[1] !== null); return p.length ? '<div class="card kv">' + p.map(x => '<div class="k">' + esc(x[0]) + '</div><div>' + (x[2] ? x[1] : esc(x[1])) + '</div>').join("") + '</div>' : ""; };
