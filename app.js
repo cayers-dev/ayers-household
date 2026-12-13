@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "93";
+  const APP_VERSION = "94";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -1222,7 +1222,11 @@
     list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (el) pick(items[+el.dataset.i]); });
     // The list closes on a tap outside it (not on blur: on a phone the box can lose focus before
     // the tap on a choice lands, which made the list vanish and the screen jump).
-    document.addEventListener("click", e => { if (!list.hidden && !wrap.contains(e.target)) closeList(); }, true);
+    // A tap that started on the box isn't "outside", even if the form shifted under the finger as the
+    // list opened (the browser then reports the tap on the area around the box).
+    let downIn = false;
+    document.addEventListener("pointerdown", e => { downIn = wrap.contains(e.target); }, true);
+    document.addEventListener("click", e => { if (!list.hidden && !wrap.contains(e.target) && !(downIn && e.target.contains(wrap))) closeList(); }, true);
     sel.addEventListener("change", show);
     // Code that sets the value directly (no change event) still updates the box.
     ["value", "selectedIndex"].forEach(k => {
@@ -1299,7 +1303,11 @@
       });
       list.addEventListener("mousedown", e => e.preventDefault());
       list.addEventListener("click", e => { const el = e.target.closest(".ss-opt"); if (!el) return; if (el.dataset.add) addNew(); else pick(items[+el.dataset.i]); });
-      document.addEventListener("click", e => { if (!list.hidden && !box.contains(e.target) && !list.contains(e.target)) hide(); }, true);
+      // A tap that started on the box isn't "outside", even if the form shifted under the finger as the
+      // list opened (the browser then reports the tap on the area around the box).
+      let downIn = false;
+      document.addEventListener("pointerdown", e => { downIn = box.contains(e.target); }, true);
+      document.addEventListener("click", e => { if (!list.hidden && !box.contains(e.target) && !list.contains(e.target) && !(downIn && e.target.contains(box))) hide(); }, true);
     });
   }
   new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length)) { enhanceSelects(document); enhanceSuggest(document); } }).observe(document.body, { childList: true, subtree: true });
@@ -1311,7 +1319,13 @@
     parseRoute: parseRoute,
     registerModule: (key, viewFn, resetFn) => { MODULE_VIEWS[key] = viewFn; if (resetFn) MODULE_RESETS[key] = resetFn; },
     checkPerms: checkPerms, enhanceSelects: enhanceSelects,
-    focusIfKeyboard: el => { try { if (el && !window.matchMedia("(pointer: coarse)").matches) el.focus(); } catch (e) { /* ignore */ } }
+    // Put the cursor in a box on a computer (not a phone, where it would pop up the keyboard). Does
+    // nothing if you've already started in another box (it's often called a moment after a form opens).
+    focusIfKeyboard: el => { try {
+      const a = document.activeElement;
+      if (a && a !== el && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+      if (el && !window.matchMedia("(pointer: coarse)").matches) el.focus();
+    } catch (e) { /* ignore */ } }
   };
 
   // Reload when a newer version is published.
