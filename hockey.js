@@ -533,7 +533,7 @@
   function viewExpenses() {
     const d = D();
     if (!d.expenses) return noAccess("Expenses");
-    const cats = Array.from(new Set(d.expenses.map(e => e["Category"]).filter(Boolean))).sort();
+    const cats = M.dropSort(Array.from(new Set(d.expenses.map(e => e["Category"]).filter(Boolean))));
     const rows = d.expenses.filter(e => !hk.expCat || e["Category"] === hk.expCat).sort((a, b) => String(b["Date"]).localeCompare(String(a["Date"])));
     const sum = list => list.reduce((s, e) => s + (Number(e["Amount"]) || 0), 0);
     const billable = sum(rows.filter(e => !e["Non-Billable"])), nonb = sum(rows.filter(e => e["Non-Billable"]));

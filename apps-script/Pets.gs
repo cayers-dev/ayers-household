@@ -41,7 +41,7 @@ function petsDef_() {
                { name: "Name", type: "text", required: true },
                { name: "Species", type: "list", list: "Species", required: true, default: "Dog" },
                { name: "Breed", type: "list", list: "Breed" },
-               { name: "Sex", type: "choice", options: ["Male", "Female"] },
+               { name: "Sex", type: "choice", options: ["Female", "Male"] },
                { name: "Fixed", label: "Spayed / neutered", type: "bool" },
                { name: "Birth Date", type: "date" },
                { name: "Birth Date Approximate", label: "Birth date is approximate", type: "bool" },
@@ -96,7 +96,7 @@ function petsDef_() {
             unique: ["Treatment"], title: r => r["Treatment"],
             fields: [
                { name: "Treatment", type: "text", required: true },
-               { name: "Kind", type: "choice", options: ["Preventive", "Vaccine", "Grooming", "Other"], addTo: "Treatment Kind", required: true, default: "Preventive" },
+               { name: "Kind", type: "choice", options: ["Grooming", "Preventive", "Vaccine", "Other"], addTo: "Treatment Kind", required: true, default: "Preventive" },
                { name: "Default Every", type: "number", hint: "Suggested interval for new schedules" },
                { name: "Default Unit", type: "choice", options: PETS_UNITS }
             ] },

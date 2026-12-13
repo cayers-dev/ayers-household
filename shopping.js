@@ -221,7 +221,7 @@
     '<input type="number" name="q' + i + '" placeholder="Qty" aria-label="Quantity ' + (i + 1) + '" inputmode="decimal" min="0" step="any">' +
     '<label class="sh-grid-u"><input type="checkbox" name="u' + i + '" aria-label="Urgent ' + (i + 1) + '"></label></div>';
   function addSeveral() {
-    const opt = (list, cur) => '<option value=""></option>' + listValues(list).map(l => l["Value"]).sort((a, b) => a.localeCompare(b))
+    const opt = (list, cur) => '<option value=""></option>' + M.dropSort(listValues(list).map(l => l["Value"]))
       .map(v => '<option' + (v === cur ? " selected" : "") + '>' + esc(v) + '</option>').join("");
     let rows = 5;
     const addStore = M.addNew(ctx, { list: "Store" }), addCat = M.addNew(ctx, { list: "Category" });

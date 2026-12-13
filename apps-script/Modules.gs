@@ -193,12 +193,32 @@ function modListValues_(def, listName) {
       .sort((a, b) => (a.sort - b.sort) || String(a.value).localeCompare(String(b.value)));
 }
 
+// Dropdown order: ABC, with "Other" and "Unknown" at the bottom. Lists a module marks as being in step
+// order (def.orderedLists, e.g. claim steps, project status) keep their Sort order instead.
+const MOD_LAST = ["other", "unknown"];
+function modDropSort_(values) {
+   const last = v => MOD_LAST.indexOf(String(v).trim().toLowerCase()) !== -1;
+   return values.slice().sort((a, b) => (last(a) - last(b)) || String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
+}
+const modIsDropSorted_ = values => JSON.stringify(modDropSort_(values)) === JSON.stringify(values);
+// The active values of a dropdown list, in the order the dropdown shows them.
+function modDropdownValues_(def, listName) {
+   const vals = modListValues_(def, listName).filter(v => v.active).map(v => v.value);
+   return (def.orderedLists || []).indexOf(listName) !== -1 ? vals : modDropSort_(vals);
+}
 // A fixed choice field with addTo: its built-in choices plus any added to that dropdown list
-// by an editor or admin (e.g. a new Job Type).
+// by an editor or admin (e.g. a new Job Type). Choices in ABC order stay in ABC order with the added
+// ones; choices in a set order (e.g. Deposit, Progress, Final, Other) take added ones before "Other".
 function modChoiceOptions_(def, f) {
    const out = (f.options || []).slice();
-   if (f.addTo) modListValues_(def, f.addTo).filter(v => v.active).forEach(v => { if (!out.some(o => o.toLowerCase() === String(v.value).toLowerCase())) out.push(v.value); });
-   return out;
+   if (!f.addTo) return out;
+   const abc = modIsDropSorted_(out);
+   modListValues_(def, f.addTo).filter(v => v.active).forEach(v => {
+      if (out.some(o => o.toLowerCase() === String(v.value).toLowerCase())) return;
+      const other = out.findIndex(o => MOD_LAST.indexOf(o.toLowerCase()) !== -1);
+      if (!abc && other !== -1) out.splice(other, 0, v.value); else out.push(v.value);
+   });
+   return abc ? modDropSort_(out) : out;
 }
 
 // Form layout for the app: each table's fields with labels and list choices.
@@ -208,7 +228,7 @@ function modSchema_(def) {
       const t = def.tables[k];
       out[k] = {
          label: t.label, id: t.id, kind: t.kind, area: t.area, adminOnly: !!t.adminOnly, prefix: t.prefix, listAreas: t.listAreas || null, addNew: !!t.addNew,
-         fields: t.fields.map(f => Object.assign({}, f, f.list ? { options: modListValues_(def, f.list).filter(v => v.active).map(v => v.value) } :
+         fields: t.fields.map(f => Object.assign({}, f, f.list ? { options: modDropdownValues_(def, f.list) } :
             f.addTo ? { options: modChoiceOptions_(def, f) } : {}))
       };
    });

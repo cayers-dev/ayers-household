@@ -77,7 +77,7 @@ function vehiclesDef_() {
             unique: ["Feature"], title: r => r["Feature"],
             fields: [
                { name: "Feature", type: "text", required: true },
-               { name: "Kind", type: "choice", options: ["Yes/No", "Value"], required: true, default: "Yes/No",
+               { name: "Kind", type: "choice", options: ["Value", "Yes/No"], required: true, default: "Yes/No",
                  hint: "Yes/No (Heated Seats) or a value (Tire Size = 235/55R19)" }
             ] },
          vfeatures: { tab: "Vehicle Features", label: "Vehicle Features", id: "Vehicle Feature ID", prefix: "VF-", kind: "record", area: "vehicles",

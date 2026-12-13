@@ -155,7 +155,7 @@ function workDef_() {
                { name: "Posting Number", label: "Posting / job number", type: "text" },
                { name: "Link", label: "Link to posting", type: "url" },
                { name: "Location", type: "text" },
-               { name: "Job Type", type: "choice", options: ["Full-time", "Part-time", "Contract", "Temporary"], addTo: "Job Type" },
+               { name: "Job Type", type: "choice", options: ["Contract", "Full-time", "Part-time", "Temporary"], addTo: "Job Type" },
                { name: "Pay", label: "Pay / salary range", type: "text" },
                { name: "Closing Date", type: "date" },
                { name: "Resume Version", type: "text" },
@@ -170,7 +170,7 @@ function workDef_() {
                { name: "Job ID", label: "Job", type: "ref", ref: "jobs" },
                { name: "When", type: "datetime", required: true },
                { name: "Type", type: "list", list: "Communication Type", required: true, default: "Email" },
-               { name: "Direction", type: "choice", options: ["Sent", "Received"] },
+               { name: "Direction", type: "choice", options: ["Received", "Sent"] },
                { name: "Contact ID", label: "Contact", type: "ref", ref: "contacts" },
                { name: "Summary", type: "longtext", required: true },
                { name: "Follow Up Date", type: "date" },
@@ -187,6 +187,7 @@ function workDef_() {
             ] }
       },
       lists: ["Store", "Expense Category", "Rationale", "Industry", "Applied Through", "Application Status", "Communication Type", "Job Title"],
+      orderedLists: ["Application Status"],   // step order (Draft … No Response); other dropdowns are ABC
       guard: workGuard_,
       beforeSave: workBeforeSave_,
       afterSave: workAfterSave_,

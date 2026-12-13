@@ -72,7 +72,7 @@ function inventoryDef_() {
             fields: [
                { name: "Item ID", label: "Item", type: "ref", ref: "items", required: true },
                { name: "Date", type: "date", required: true },
-               { name: "Type", type: "choice", options: ["Repair", "Maintenance", "Warranty claim", "Upgrade", "Inspection"], addTo: "Repair Type", required: true, default: "Repair" },
+               { name: "Type", type: "choice", options: ["Inspection", "Maintenance", "Repair", "Upgrade", "Warranty claim"], addTo: "Repair Type", required: true, default: "Repair" },
                { name: "Provider ID", label: "Done by", type: "ref", ref: "providers" },
                { name: "Cost", type: "money" },
                { name: "Covered", label: "Covered by warranty", type: "bool" },
@@ -99,6 +99,7 @@ function inventoryDef_() {
             ] }
       },
       lists: ["Category", "Room", "Store", "Status", "Provider Type"],
+      orderedLists: ["Status"],   // Active first; other dropdowns are ABC
       beforeSave: invBeforeSave_,
       afterSave: invAfterSave_,
       afterDelete: invAfterDelete_,

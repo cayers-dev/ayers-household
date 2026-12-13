@@ -31,7 +31,7 @@
   const trtName = id => { const t = byId("treatments", id); return t ? t["Treatment"] : ""; };
   const placeName = id => { const p = byId("places", id); return p ? p["Name"] : ""; };
   const pet = id => byId("pets", id);
-  const listVals = name => rows("lists").filter(l => l["List"] === name && l["Active"] !== false).map(l => l["Value"]).sort((a, b) => a.localeCompare(b));
+  const listVals = name => M.listOptions(ctx, name);
   const every = s => "every " + (Number(s["Every"]) === 1 ? s["Unit"].toLowerCase().replace(/s$/, "") : s["Every"] + " " + s["Unit"].toLowerCase());
   function age(p) {
     const b = M.parseIso(p["Birth Date"]); if (!b) return "";

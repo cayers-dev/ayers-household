@@ -180,6 +180,7 @@ function homeDef_() {
             ] }
       },
       lists: ["Area", "Project Status", "Trade", "Store"],
+      orderedLists: ["Project Status"],   // step order (Idea … Cancelled); other dropdowns are ABC
       beforeSave: homeBeforeSave_,
       afterSave: homeAfterSave_,
       afterDelete: homeAfterDelete_,

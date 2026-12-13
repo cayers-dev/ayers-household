@@ -169,14 +169,10 @@
   //   tryId    change one of your own ratings
   //   keep     { Date, Location } carried over by "Save + another"
   // ------------------------------------------------------------------
-  // Places you used most recently first, then the rest A–Z.
+  // Places A–Z (Other last), like every dropdown.
   function placesInOrder() {
     const all = (ctx.schema("tries").fields.find(f => f.name === "Location").options || []).slice();
-    const recent = [];
-    rows("tries").filter(t => t["Location"]).sort((a, b) => String(b["Date"]).localeCompare(String(a["Date"])) || String(b["Try ID"]).localeCompare(String(a["Try ID"]), undefined, { numeric: true }))
-      .forEach(t => { if (recent.indexOf(t["Location"]) === -1 && all.indexOf(t["Location"]) !== -1) recent.push(t["Location"]); });
-    const top = recent.slice(0, 5);
-    return { top: top, rest: all.filter(p => top.indexOf(p) === -1).sort((a, b) => a.localeCompare(b)) };
+    return { top: [], rest: M.dropSort(all) };
   }
   // Saves a Log a drink form. A server that doesn't have drinks.log yet gets the same thing in steps
   // (add the drink, then rate it or mark it want to try).

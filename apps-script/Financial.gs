@@ -37,7 +37,7 @@ const FIN_KINDS = {
    bills:  { items: "bills",  entries: "entries",  id: "Bill ID",   paid: "Paid",     open: "Due" },
    income: { items: "income", entries: "deposits", id: "Income ID", paid: "Received", open: "Expected" }
 };
-const FIN_LIMIT_REASONS = ["Starting limit", "Account opened", "Requested increase", "Automatic increase", "Decreased by issuer", "Requested decrease", "Other"];
+const FIN_LIMIT_REASONS = ["Account opened", "Automatic increase", "Decreased by issuer", "Requested decrease", "Requested increase", "Starting limit", "Other"];
 const FIN_SCHEDULE_FIELDS = ["Frequency", "Every N Months", "Start Date", "Second Day", "End Date", "Skip Months"];
 const FIN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // "Jun, Dec" -> [6, 12]: months with no payment (e.g. pay 5 months, get 6 months of insurance).
@@ -143,7 +143,7 @@ function financialDef_() {
             fields: [
                { name: "Loan ID", label: "Loan", type: "ref", ref: "loans", required: true },
                { name: "Date", type: "date", required: true },
-               { name: "Kind", type: "choice", options: ["Extra payment", "Adjustment"], required: true, default: "Extra payment" },
+               { name: "Kind", type: "choice", options: ["Adjustment", "Extra payment"], required: true, default: "Extra payment" },
                { name: "Amount", type: "money", required: true, hint: "Lowers the balance. For an adjustment, a negative amount raises it (fees, interest)." },
                { name: "Notes", type: "text" }
             ] },
@@ -151,7 +151,7 @@ function financialDef_() {
             unique: ["Name"], title: r => r["Name"],
             fields: [
                { name: "Name", type: "text", required: true, hint: "e.g. Capital One" },
-               { name: "Type", type: "choice", options: ["Bank", "Credit Union", "Card Issuer", "Lender", "Investment", "Other"], addTo: "Institution Type", required: true, default: "Bank" },
+               { name: "Type", type: "choice", options: ["Bank", "Card Issuer", "Credit Union", "Investment", "Lender", "Other"], addTo: "Institution Type", required: true, default: "Bank" },
                { name: "Website", type: "url" },
                { name: "Phone", type: "phone" },
                { name: "Notes", type: "longtext", hint: "No logins or passwords" }
@@ -161,7 +161,7 @@ function financialDef_() {
             fields: [
                { name: "Nickname", type: "text", required: true, hint: "e.g. Capital One Quicksilver" },
                { name: "Institution ID", label: "Institution", type: "ref", ref: "institutions", required: true },
-               { name: "Kind", type: "choice", options: ["Checking", "Savings", "Credit Card", "Loan", "Retirement", "Other"], required: true, default: "Checking" },
+               { name: "Kind", type: "choice", options: ["Checking", "Credit Card", "Loan", "Retirement", "Savings", "Other"], required: true, default: "Checking" },
                { name: "Owners", type: "users" },
                { name: "Account Last 4", label: "Account – last 4 (and suffix)", type: "text", asText: true, hint: "e.g. 1234, or 1234 S:00 / 1234 C:01 when accounts share the last 4" },
                { name: "Credit Limit", type: "money", hint: "Credit cards" },
@@ -201,7 +201,7 @@ function financialDef_() {
                { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
                { name: "Description", type: "text", required: true, hint: "e.g. Couch, Balance transfer from Discover" },
                { name: "Merchant", type: "text" },
-               { name: "Promo Type", type: "choice", options: ["0% APR", "Deferred interest", "Balance transfer", "Reduced APR"], required: true, default: "0% APR",
+               { name: "Promo Type", type: "choice", options: ["0% APR", "Balance transfer", "Deferred interest", "Reduced APR"], required: true, default: "0% APR",
                  hint: "Deferred interest = “no interest if paid in full”: all the interest is charged if any is left at the end" },
                { name: "Purchase Date", type: "date" },
                { name: "Original Amount", type: "money", required: true },
@@ -229,7 +229,7 @@ function financialDef_() {
                { name: "Account ID", label: "Account", type: "ref", ref: "accounts", required: true },
                { name: "Cardholder", type: "user", required: true },
                { name: "Last 4", label: "Card – last 4 digits", type: "text", required: true, digits: 4, inputmode: "numeric" },
-               { name: "Network", type: "choice", options: ["Visa", "Mastercard", "Amex", "Discover", "Other"], addTo: "Card Network" },
+               { name: "Network", type: "choice", options: ["Amex", "Discover", "Mastercard", "Visa", "Other"], addTo: "Card Network" },
                { name: "Card Type", type: "choice", options: ["Credit", "Debit"], required: true, default: "Credit" },
                { name: "Status", type: "choice", options: ["Active", "Closed"], required: true, default: "Active" },
                { name: "Notes", type: "text" }
@@ -1236,7 +1236,7 @@ function finLoad_(req, user) {
       if (see("bills") && m && m.status === "Active" && m.spreadsheetId && coreCan_(user, "hockey", "expenses", "add")) {
          const hd = hockeyDef_();
          out.hockey = {
-            categories: modListValues_(hd, "Expense Category").filter(v => v.active).map(v => v.value),
+            categories: modDropdownValues_(hd, "Expense Category"),
             seasons: modRows_(hd, "seasons").filter(s => s["Active"] !== false).map(s => ({ id: s["Season ID"], name: s["Season"] + (s["Sport"] ? " " + s["Sport"] : ""), start: s["Start Date"], end: s["End Date"] }))
          };
       }

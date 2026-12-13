@@ -33,7 +33,7 @@
   const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
   const contact = id => byId("contacts", id);
   const cname = id => (contact(id) || {})["Name"] || "";
-  const listVals = name => rows("lists").filter(l => l["List"] === name && l["Active"] !== false).map(l => l["Value"]);
+  const listVals = name => M.listOptions(ctx, name);
   const st = id => (D().status || {})[id] || {};
   const every = j => "every " + (Number(j["Every"]) === 1 ? String(j["Unit"]).toLowerCase().replace(/s$/, "") : j["Every"] + " " + String(j["Unit"]).toLowerCase()) + (j["Months"] ? " (" + j["Months"] + ")" : "");
   const dueText = x => x.state === "off" ? "Not done any more" : !x.next ? "Not done yet — tap Done or add the last date" : (x.state === "overdue" ? "Overdue since " : "Due ") + day(x.next);

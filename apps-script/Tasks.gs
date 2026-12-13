@@ -64,6 +64,7 @@ function tasksDef_() {
             ] }
       },
       lists: ["Category", "Status"],
+      orderedLists: ["Status"],   // dropdowns keep step order (To do, In progress, Done); others are ABC
       allow: tasksAllow_,
       guard: tasksGuard_,
       beforeSave: tasksBeforeSave_,

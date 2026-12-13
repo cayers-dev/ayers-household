@@ -67,12 +67,29 @@
   // ------------------------------------------------------------------
   const NEW = "__new__";
   const CTXS = {};   // module key -> its screen context, for adding dropdown values from anywhere
+  // Dropdown order: ABC with "Other" and "Unknown" at the bottom (same rule as the server).
+  const LAST = ["other", "unknown"];
+  const dropCmp = (a, b) => { const la = LAST.indexOf(String(a).trim().toLowerCase()) !== -1, lb = LAST.indexOf(String(b).trim().toLowerCase()) !== -1;
+    return (la - lb) || String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }); };
+  const dropSort = values => values.slice().sort(dropCmp);
+  // A dropdown list's choices in the order its form dropdowns show them (the server's order: step lists
+  // keep their step order, the rest are ABC). Falls back to the ABC rule.
+  function listOptions(ctx, name) {
+    const sch = (ctx.data() || {}).schema || {};
+    for (const t of Object.keys(sch)) {
+      const f = ((sch[t] || {}).fields || []).find(x => x.list === name && x.options);
+      if (f) return f.options.slice();
+    }
+    return dropSort((ctx.rows("lists") || []).filter(l => l["List"] === name && l["Active"] !== false).map(l => l["Value"]));
+  }
+  // People pickers: by name.
+  const usersByName = ctx => (ctx.data().users || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
   // Choices for a link (ref) field: active, not deleted, plus the current value.
   function refChoices(ctx, f, current) {
     const rt = ctx.schema(f.ref);
     return ctx.rows(f.ref).filter(r => !r["Deleted"] && (r["Active"] !== false || r[rt.id] === current) && (!ctx.refFilter || r[rt.id] === current || ctx.refFilter(f, r)))
       .map(r => ({ value: r[rt.id], label: ctx.refLabel(f.ref, r) + (r["Active"] === false ? " (off)" : "") }))
-      .sort((a, b) => ctx.refSort ? ctx.refSort(f.ref, a, b) : a.label.localeCompare(b.label));
+      .sort((a, b) => ctx.refSort ? ctx.refSort(f.ref, a, b) : dropCmp(a.label, b.label));
   }
   function listChoices(ctx, f, current) {
     const opts = (f.options || []).slice();
@@ -176,7 +193,7 @@
       }
       // A record in another module (a vehicle, pet, Financial bill…): choices come from the module's ctx.
       case "xref": {
-        const choices = ctx.xrefChoices ? ctx.xrefChoices(f, v) : [];
+        const choices = (ctx.xrefChoices ? ctx.xrefChoices(f, v) : []).slice().sort((a, b) => dropCmp(a.label, b.label));
         if (v && !choices.some(c => String(c.value) === String(v))) choices.unshift({ value: v, label: v });
         input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + '><option value="">' + (f.required ? "Choose…" : "") + '</option>' +
           choices.map(c => '<option value="' + esc(c.value) + '"' + (String(c.value) === String(v) ? " selected" : "") + '>' + esc(c.label) + '</option>').join("") + '</select>';
@@ -184,13 +201,13 @@
       }
       case "users": {
         // Tick boxes, one per person; the hidden input holds "USR-1,USR-2".
-        const users = (ctx.data().users || []), picked = String(v).split(",").filter(Boolean);
+        const users = usersByName(ctx), picked = String(v).split(",").filter(Boolean);
         return '<div class="field"><label>' + label + (f.required ? ' <span class="req">*</span>' : "") + '</label><div class="users-pick">' +
           users.map(u => '<label class="check"><input type="checkbox" data-users-for="' + esc(f.name) + '" value="' + esc(u.id) + '"' + (picked.indexOf(u.id) !== -1 ? " checked" : "") + '> ' + esc(u.name) + '</label>').join("") +
           '</div><input type="hidden" name="' + esc(f.name) + '" value="' + esc(picked.join(",")) + '">' + hint + '</div>';
       }
       case "user": {
-        const users = (ctx.data().users || []);
+        const users = usersByName(ctx);
         input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + '><option value="">' + (f.required ? "Choose…" : "") + '</option>' +
           users.map(u => '<option value="' + esc(u.id) + '"' + (u.id === v ? " selected" : "") + '>' + esc(u.name) + '</option>').join("") + '</select>';
         break;
@@ -954,6 +971,7 @@
     userName: userName, userLabel: userLabel, phone: phone, phoneLink: phoneLink,
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
+    dropSort: dropSort, dropCmp: dropCmp, listOptions: listOptions, usersByName: usersByName,
     fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, fileNamePreview: fileNamePreview, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
   };
 })();

@@ -28,7 +28,7 @@
 
 const INS_TYPE_AREA = { "Auto": "auto", "Life": "life", "Health": "health", "Dental": "health", "Vision": "health" };
 const INS_RENEW_DAYS = 30;
-const INS_COVER_KINDS = ["Vehicle", "Property", "Person", "Pet"];
+const INS_COVER_KINDS = ["Person", "Pet", "Property", "Vehicle"];
 
 // Spreadsheet and folder IDs, made by insuranceSetup() and kept in Script Properties.
 function insIds_() {
@@ -129,7 +129,7 @@ function insuranceDef_() {
                { name: "Policy ID", label: "Policy", type: "ref", ref: "policies", required: true },
                { name: "Name", type: "text", required: true },
                { name: "Relationship", type: "text" },
-               { name: "Kind", label: "Beneficiary", type: "choice", options: ["Primary", "Contingent"], required: true, default: "Primary" },
+               { name: "Kind", label: "Beneficiary", type: "choice", options: ["Contingent", "Primary"], required: true, default: "Primary" },
                { name: "Share", type: "percent" },
                { name: "Notes", type: "text" }
             ] },
@@ -145,13 +145,13 @@ function insuranceDef_() {
                { name: "Description", label: "What happened", type: "longtext" },
                { name: "Damage", label: "Damage", type: "longtext" },
                { name: "Injuries", type: "bool" },
-               { name: "Fault", type: "choice", options: ["Unknown", "Us", "Them", "Shared"], default: "Unknown" },
+               { name: "Fault", type: "choice", options: ["Shared", "Them", "Us", "Unknown"], default: "Unknown" },
                { name: "Status", label: "Step", type: "list", list: "Claim Status", required: true, default: "Reported" },
                { name: "Police Agency", type: "text" },
                { name: "Police Report", label: "Police report #", type: "text" },
                { name: "Officer", type: "text" },
-               { name: "Claim With", type: "choice", options: ["Ours", "Theirs", "Both"], default: "Ours" },
-               { name: "Repair Through", label: "Repair paid through", type: "choice", options: ["Our insurance", "Their insurance", "Self"],
+               { name: "Claim With", type: "choice", options: ["Both", "Ours", "Theirs"], default: "Ours" },
+               { name: "Repair Through", label: "Repair paid through", type: "choice", options: ["Our insurance", "Self", "Their insurance"],
                  hint: "Our insurance gets the repair started even when they're at fault; our insurer then recovers it from theirs" },
                { name: "Recovery", label: "Recovery from their insurer", type: "choice", options: ["Not started", "Requested", "In progress", "Recovered", "Partly recovered", "Not needed"],
                  hint: "When our insurer paid but they're at fault: our insurer collects from theirs and our deductible comes back" },
@@ -178,7 +178,7 @@ function insuranceDef_() {
                { name: "Rental Rate", label: "Rental daily rate", type: "money" },
                { name: "Rental Covered", label: "Covered per day", type: "money" },
                { name: "Rental Max Days", label: "Max days covered", type: "number" },
-               { name: "Rental Paid By", type: "choice", options: ["Ours", "Theirs", "Self"], hint: "Self = insurance isn't covering the rental" },
+               { name: "Rental Paid By", type: "choice", options: ["Ours", "Self", "Theirs"], hint: "Self = insurance isn't covering the rental" },
                { name: "Checklist", type: "text", readOnly: true },
                { name: "Follow Up Date", label: "Next follow-up", type: "date" },
                { name: "Follow Up Done", type: "bool" },
@@ -189,7 +189,7 @@ function insuranceDef_() {
             title: r => r["Name"],
             fields: [
                { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "Role", type: "choice", options: ["Other driver", "Vehicle owner", "Passenger", "Witness", "Contractor", "Other"], addTo: "Claim Party Role", required: true, default: "Other driver" },
+               { name: "Role", type: "choice", options: ["Contractor", "Other driver", "Passenger", "Vehicle owner", "Witness", "Other"], addTo: "Claim Party Role", required: true, default: "Other driver" },
                { name: "Name", type: "text", required: true },
                { name: "Phone", type: "phone" },
                { name: "Email", type: "text" },
@@ -208,7 +208,7 @@ function insuranceDef_() {
                { name: "Kind", type: "choice", options: ["Cost", "Payment received"], required: true, default: "Cost" },
                { name: "Category", type: "list", list: "Claim Money", required: true },
                { name: "Amount", type: "money", required: true },
-               { name: "Who", label: "Paid to / received from", type: "choice", options: ["Our insurer", "Their insurer", "Other party", "Body shop", "Rental company", "Tow company", "Contractor", "Other"], addTo: "Claim Money From" },
+               { name: "Who", label: "Paid to / received from", type: "choice", options: ["Body shop", "Contractor", "Other party", "Our insurer", "Rental company", "Their insurer", "Tow company", "Other"], addTo: "Claim Money From" },
                { name: "Reimbursable", label: "We should be paid back", type: "bool", hint: "Costs only: counts toward what's still owed to us" },
                { name: "Notes", type: "text" }
             ] },
@@ -234,6 +234,7 @@ function insuranceDef_() {
             ] }
       },
       lists: ["Policy Type", "Payment Plan", "Coverage", "Document Type", "Claim Status", "Claim Checklist", "Claim Money", "Claim Contact Type"],
+      orderedLists: ["Claim Status", "Claim Checklist"],   // step order; other dropdowns are ABC
       allow: insAllow_,
       guard: insGuard_,
       xrefOk: insXrefOk_,
@@ -848,6 +849,13 @@ function insuranceSetup() {
    const lists = [];
    Object.keys(INS_SEED.lists).forEach(l => INS_SEED.lists[l].forEach((v, i) => lists.push({ "List": l, "Value": v, "Sort": INS_ORDERED_LISTS.indexOf(l) !== -1 ? i + 1 : "" })));
    out.push("Lists: " + insAddListValues_(def, lists, owner));
+   // Claim steps and checklist keep the seed order (values from the first version had no Sort).
+   let resorted = 0;
+   INS_ORDERED_LISTS.forEach(l => modRows_(def, "lists", true).filter(r => r["List"] === l).forEach(r => {
+      const i = INS_SEED.lists[l].map(x => x.toLowerCase()).indexOf(String(r["Value"]).toLowerCase());
+      if (i !== -1 && Number(r["Sort"]) !== i + 1) { modChange_(def, "lists", r, { "Sort": i + 1 }, owner, "Step order"); resorted++; }
+   }));
+   if (resorted) { modForget_(def, "lists"); out.push("Claim steps re-sorted: " + resorted); }
    if (typeof tasksActive_ === "function" && tasksActive_()) {
       const td = tasksDef_();
       if (!modListValues_(td, "Category").some(v => v.value === "Insurance")) { modBulkInsert_(td, "lists", [{ "List": "Category", "Value": "Insurance", "Sort": "" }], owner); out.push("Tasks category added: Insurance"); }

@@ -41,7 +41,7 @@
   const today = () => D().today;
   const mdy = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? m[2] + "/" + m[3] + "/" + m[1].slice(2) : ""; };
   const listVals = name => rows("lists").filter(l => l["List"] === name && l["Active"] !== false).map(l => l["Value"]);
-  const typeOrder = () => listVals("Policy Type");
+  const typeOrder = () => listVals("Policy Type");   // home groups: the list's own order (not a dropdown)
   const carrierName = id => { const c = byId("carriers", id); return c ? c["Name"] : ""; };
   const polName = p => p ? [carrierName(p["Carrier"]), p["Type"]].filter(Boolean).join(" ") : "";
   const vehName = id => { const v = (D().vehicles || []).find(x => x.id === id); return v ? v.name : id || ""; };
@@ -272,7 +272,7 @@
   let uploading = false;
   const CLAIM_DOC_TYPES = ["Damage photo", "Scene photo", "Police report", "Estimate", "Invoice", "Rental agreement", "Letter / email", "Check / payment", "Claim letter"];
   function addDocs(o) {
-    let kinds = listVals("Document Type");
+    let kinds = M.listOptions(ctx, "Document Type");
     // On a claim, the claim kinds come first.
     if (o.claimId) kinds = kinds.filter(k => CLAIM_DOC_TYPES.indexOf(k) !== -1).concat(kinds.filter(k => CLAIM_DOC_TYPES.indexOf(k) === -1));
     const kind = o.kind || (o.claimId ? "Damage photo" : o.termId ? "Declarations page" : "Full policy");
@@ -696,7 +696,7 @@
   function viewLists() {
     const names = ["Policy Type", "Payment Plan", "Coverage", "Document Type", "Claim Status", "Claim Checklist", "Claim Money", "Claim Contact Type"];
     return { title: "Dropdown lists", back: true, html: '<div class="card list">' + names.map(n => '<a class="list-item" href="#/insurance/list/' + encodeURIComponent(n) + '"><span class="thumb">' + IC.tag + '</span><div class="body"><div class="title">' + esc(n) + '</div>' +
-      '<div class="sub">' + esc(listVals(n).join(", ") || "Empty") + '</div></div><span class="thumb">' + ICONS.next + '</span></a>').join("") + '</div>' };
+      '<div class="sub">' + esc(M.listOptions(ctx, n).join(", ") || "Empty") + '</div></div><span class="thumb">' + ICONS.next + '</span></a>').join("") + '</div>' };
   }
 
   function view(args) {

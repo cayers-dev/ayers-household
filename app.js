@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "101";
+  const APP_VERSION = "102";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -957,7 +957,7 @@
     const A = state.admin;
     if (!state.log && !state.logLoading) loadLog();
     const modOpts = '<option value="">All</option><option value="__core"' + (state.logModule === "__core" ? " selected" : "") + '>Core (users, permissions)</option>' +
-      A.allModules.map(m => '<option value="' + esc(m.key) + '"' + (state.logModule === m.key ? " selected" : "") + '>' + esc(m.name) + '</option>').join("");
+      A.allModules.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(m => '<option value="' + esc(m.key) + '"' + (state.logModule === m.key ? " selected" : "") + '>' + esc(m.name) + '</option>').join("");
     let body;
     if (!state.log) body = '<div class="card"><div class="empty"><div class="spinner"></div></div></div>';
     else {

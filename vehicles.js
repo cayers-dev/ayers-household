@@ -37,7 +37,7 @@
   const actionName = id => { const a = byId("actions", id); return a ? a["Action"] : ""; };
   const placeName = id => { const p = byId("places", id); return p ? p["Name"] : ""; };
   const featureOf = id => byId("features", id);
-  const listVals = name => rows("lists").filter(l => l["List"] === name && l["Active"] !== false).map(l => l["Value"]).sort((a, b) => a.localeCompare(b));
+  const listVals = name => M.listOptions(ctx, name);
   const sold = v => String(v["Status"] || "Active") === "Sold";
   const miles = n => (n === null || n === undefined || n === "" || isNaN(Number(n))) ? "" : Number(n).toLocaleString() + " mi";
   const day = s => s ? M.fmtDay(s, { weekday: undefined, year: "numeric" }) : "";

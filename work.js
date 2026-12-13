@@ -35,8 +35,7 @@
   const uname = id => M.userName(ctx, id);
   const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
   const hrs = n => { const v = r2(n); return (v === Math.round(v) ? String(v) : v.toFixed(2).replace(/0$/, "")) + " h"; };
-  const listVals = name => rows("lists").filter(l => l["List"] === name && l["Active"] !== false)
-    .sort((a, b) => (Number(a["Sort"]) || 999) - (Number(b["Sort"]) || 999) || a["Value"].localeCompare(b["Value"])).map(l => l["Value"]);
+  const listVals = name => M.listOptions(ctx, name);
   const company = id => byId("companies", id);
   const companyName = id => (company(id) || {})["Name"] || "";
   const fyOf = iso => { const y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7); return m >= 7 ? y : y - 1; };
@@ -285,7 +284,7 @@
   function lineHtml(l, assigned) {
     const kind = l["Kind"] || "Item";
     const opt = (vals, v) => '<option value=""></option>' + (v && vals.indexOf(v) === -1 ? '<option selected>' + esc(v) + '</option>' : "") + vals.map(x => '<option' + (x === v ? " selected" : "") + '>' + esc(x) + '</option>').join("");
-    const users = D().users || [];
+    const users = M.usersByName(ctx);
     const who = l["Assigned To"] || assigned || "";
     const addCat = M.addNew(ctx, { list: "Expense Category" }), addRat = M.addNew(ctx, { list: "Rationale" });
     if (kind !== "Item") return '<div class="wk-line wk-line-x" data-line data-kind="' + esc(kind) + '" data-id="' + esc(l["Line ID"] || "") + '">' +
@@ -773,7 +772,7 @@
     opts = opts || {};
     const app = opts.appId ? byId("applications", opts.appId) : null;
     const seesAll = !!D().seesAll.applications;
-    const people = (D().users || []);
+    const people = M.usersByName(ctx);
     let person = app ? app["Person"] : me();
     let companyId = app ? app["Company ID"] : opts.companyId || "";
     const existingFor = (pid, cid, name) => rows("applications").find(a => a["Person"] === pid && (cid ? a["Company ID"] === cid : name && companyName(a["Company ID"]).trim().toLowerCase() === name.trim().toLowerCase()));
