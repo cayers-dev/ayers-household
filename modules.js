@@ -438,8 +438,10 @@
     } finally { C.busy(false); }
   }
   // A picker: "Add photo or file" (several at once is fine), then "+ Add page" for more (camera: one photo per tap).
+  const SCAN_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>';
   function filePicker(key, label, extra) {
     return '<div class="file-actions file-pick" data-file-key="' + esc(key) + '"><label class="btn file-btn"><input type="file" accept="image/*,application/pdf" multiple data-file-input="' + esc(key) + '"> <span class="file-btn-l">' + esc(label) + '</span></label>' +
+      '<button type="button" class="btn file-scan" data-file-scan>' + SCAN_ICON + ' Scan</button>' +
       (extra || "") + '<span class="file-picked"></span><button type="button" class="link-btn file-reset" hidden>Clear</button></div>';
   }
   function pickedFiles(form) {
