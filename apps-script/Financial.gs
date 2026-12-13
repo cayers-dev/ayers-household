@@ -289,6 +289,7 @@ function financialDef_() {
          mark:        { fn: finMark_, write: true },
          setDays:     { fn: finSetDays_, write: true },
          setBalances: { fn: finSetBalances_, write: true },
+         setAmounts:  { fn: finSetAmounts_, write: true },
          setPaidFrom: { fn: finSetPaidFrom_, write: true },
          setNextMonth: { fn: finSetNextMonth_, write: true },
          upload:      { fn: finUpload_, write: true },
@@ -751,6 +752,29 @@ function finSetBalances_(req, user) {
       if (finLimitNum_(a["Balance"]) === bal && finIso_(a["Balance Date"]) === date) return;
       modChange_(def, "accounts", a, { "Balance": bal, "Balance Date": coreDate_(date) }, user, "Balance updated");
       finBalLog_(def, a["Account ID"], date, bal, user);
+      n++;
+   });
+   return { updated: n };
+}
+// req: { updates: [{ id, amount }] } -> paid bill entries get their actual amount (what was really paid).
+// Only paid entries; each one needs edit access (Data Entry: the ones they added). Unchanged ones are skipped.
+function finSetAmounts_(req, user) {
+   const def = financialDef_(), t = def.tables.entries;
+   const list = Array.isArray(req.updates) ? req.updates.slice(0, 300) : [];
+   const rows = {}; modRows_(def, "entries").forEach(e => rows[e["Entry ID"]] = e);
+   const ok = [];
+   list.forEach(u => {
+      const e = rows[u.id];
+      if (!e) throw coreError_("STALE", "A payment in the list no longer exists. Refresh and try again.");
+      if (e["Status"] !== "Paid") throw coreError_("INVALID", finItemName_(def, "bills", e["Bill ID"]) + " (" + vehNiceDate_(finIso_(e["Due Date"])) + ") isn't marked paid.");
+      if (u.amount === "" || u.amount === null || u.amount === undefined || isNaN(Number(u.amount)) || Number(u.amount) < 0) throw coreError_("INVALID", finItemName_(def, "bills", e["Bill ID"]) + ": type an amount of $0 or more.");
+      modRequire_(user, def, t, "edit", e, { "Amount": u.amount });
+      ok.push({ e: e, amount: finRound_(u.amount) });
+   });
+   let n = 0;
+   ok.forEach(x => {
+      if (finRound_(x.e["Amount"]) === x.amount) return;
+      modChange_(def, "entries", x.e, { "Amount": x.amount }, user, "Actual amount paid");
       n++;
    });
    return { updated: n };

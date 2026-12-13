@@ -12,6 +12,7 @@
 
   const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, acctView: (() => { try { return Object.assign({ who: "", sort: "name", hideZero: false }, JSON.parse(localStorage.getItem("hh_fin_acctview") || "{}")); } catch (e) { return { who: "", sort: "name", hideZero: false }; } })(),
     buSort: (() => { try { return localStorage.getItem("hh_fin_busort") || "name"; } catch (e) { return "name"; } })(),
+    paidDays: (() => { try { return Number(localStorage.getItem("hh_fin_paiddays")) || 30; } catch (e) { return 30; } })(),
     balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
@@ -540,7 +541,8 @@
         (it["Autopay"] === true ? '<span class="pill">' + (K === KINDS.income ? "Auto" : "Autopay") + '</span>' : "") +
         (it["Reminder"] === true ? '<span class="pill">Reminder</span>' : "") + '<span class="thumb">' + ICONS.next + '</span></a>';
     };
-    const add = can(K.items, "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn primary" data-mod-add="' + K.items + '">' + ICONS.plus + 'Add ' + K.one + '</button></div>' : "";
+    const paidLink = K === KINDS.bills && can("entries", "edit") ? '<a class="btn" href="#/financial/paid">Update paid amounts</a>' : "";
+    const add = can(K.items, "add") || paidLink ? '<div class="actions" style="margin:0 0 8px">' + (can(K.items, "add") ? '<button class="btn primary" data-mod-add="' + K.items + '">' + ICONS.plus + 'Add ' + K.one + '</button>' : "") + paidLink + '</div>' : "";
     // Sort / group: Group (bills), Category, Paid from / Deposited to, Amount, Next date, Name.
     const nextOf = it => { const nx = nextOpen(K, it[K.id]); return nx ? String(nx["Due Date"]).slice(0, 10) : ""; };
     const acctName = it => { const a = byId("accounts", it["Account ID"]); return a ? a["Nickname"] : ""; };
@@ -804,6 +806,32 @@
       '<div class="card fin-bu">' + (accts.map(row).join("") || '<div class="empty">No accounts.</div>') + '</div>' +
       '<div class="actions"><button class="btn primary" data-fin="bu-save">Save balances</button><a class="btn" href="#/financial/accounts">Cancel</a></div>';
     return { title: "Update Balances", back: true, html: html };
+  }
+
+  // Paid bills from the last N days, each with its amount ready to change to what was really paid.
+  const PAID_DAYS = [7, 14, 30, 60, 90];
+  function viewPaidAmounts() {
+    const today = D().today || M.isoDay(new Date());
+    const days = PAID_DAYS.indexOf(Number(fin.paidDays)) !== -1 ? Number(fin.paidDays) : 30;
+    const from = M.isoDay(new Date(M.parseIso(today).getTime() - days * 86400000));
+    const paidOn = e => String(e["Paid Date"] || e["Due Date"] || "").slice(0, 10);
+    const list = rows("entries").filter(e => e["Status"] === "Paid" && paidOn(e) >= from && paidOn(e) <= today)
+      .sort((a, b) => paidOn(b).localeCompare(paidOn(a)) || String((byId("bills", a["Bill ID"]) || {})["Name"]).localeCompare(String((byId("bills", b["Bill ID"]) || {})["Name"])));
+    const mdY = d => { const x = String(d || "").slice(0, 10); return x.length === 10 ? x.slice(5, 7) + "/" + x.slice(8, 10) + "/" + x.slice(2, 4) : ""; };
+    const amt = v => v === "" || v === null || v === undefined ? "" : (Math.round(Number(v) * 100) / 100).toFixed(2);
+    const row = e => {
+      const b = byId("bills", e["Bill ID"]) || {}, edit = can("entries", "edit", e);
+      return '<div class="fin-bu-row fin-pa-row" data-id="' + esc(e["Entry ID"]) + '"><div class="fin-bu-name"><b>' + esc(b["Name"] || "Deleted bill") + '</b><span>' +
+          esc(["Paid " + mdY(paidOn(e)), "Due " + mdY(e["Due Date"]), b["Autopay"] === true ? "Autopay" : ""].filter(Boolean).join(" · ")) + '</span></div>' +
+        '<div class="fin-bu-in">' + (edit ? '<label><span class="sr-only">Amount paid for ' + esc(b["Name"] || "") + '</span><input type="number" step="0.01" min="0" inputmode="decimal" value="' + esc(amt(e["Amount"])) + '" data-pa="amt" data-orig="' + esc(amt(e["Amount"])) + '"></label>'
+          : '<span class="fin-pa-ro">' + esc(money(e["Amount"])) + '</span>') + '</div></div>';
+    };
+    const html = '<div class="fin-view-bar"><label><span>Paid in the last</span><select data-fin-pa-days>' + PAID_DAYS.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + n + ' days</option>').join("") + '</select></label>' +
+        '<span class="hint">' + esc(plural(list.length, "payment")) + '</span></div>' +
+      '<p class="hint">Change any amount to what was actually paid, then save them all at once.</p>' +
+      '<div class="card fin-bu">' + (list.map(row).join("") || '<div class="empty">No bills paid in the last ' + days + ' days.</div>') + '</div>' +
+      (list.some(e => can("entries", "edit", e)) ? '<div class="actions"><button class="btn primary" data-fin="pa-save">Save amounts</button><a class="btn" href="#/financial/bills">Cancel</a></div>' : "");
+    return { title: "Update paid amounts", back: true, html: html };
   }
 
   // Institutions, each with its accounts; each account with its cards.
@@ -1193,6 +1221,7 @@
       case "accounts": return viewAccounts();
       case "promo": return viewPromo(args[1]);
       case "balances": return viewBalUpdate();
+      case "paid": return viewPaidAmounts();
       case "lookup": return viewLookup();
       case "plans": return viewPlans();
       case "plan": return viewPlan(args[1]);
@@ -1254,6 +1283,18 @@
         const a = byId("accounts", d.id);
         fin.open["b:" + d.id] = true;
         M.recordForm(ctx, "balhist", "", { prefill: { "Account ID": d.id }, hide: ["Account ID"], title: "Past balance · " + ((a || {})["Nickname"] || "") });
+        break;
+      }
+      case "pa-save": {
+        const updates = $$(".fin-pa-row").map(r => { const i = r.querySelector('[data-pa="amt"]'); return i ? { id: r.dataset.id, amount: i.value.trim(), orig: i.dataset.orig } : null; })
+          .filter(u => u && u.amount !== u.orig);
+        if (updates.some(u => u.amount === "")) { toast("An amount is blank – type what was paid (0 if nothing).", true); break; }
+        if (!updates.length) { toast("Nothing changed.", true); break; }
+        el.disabled = true;
+        try {
+          const r = await ctx.save("financial.setAmounts", { updates: updates.map(u => ({ id: u.id, amount: u.amount })) }, res => plural(res.updated || 0, "amount") + " saved");
+          if (r) C.render();
+        } catch (err) { toast(err.message, true); } finally { el.disabled = false; }
         break;
       }
       case "bu-save": {
@@ -1334,10 +1375,20 @@
     box.querySelector('[data-fin="lk-clear"]').hidden = !i.value;
     box.querySelector(".fin-lk-out").innerHTML = i.value.trim() || box.classList.contains("big") ? lookupResults(i.value) : "";
   });
-  document.addEventListener("change", e => {
+  // Update paid amounts: outline the boxes that differ from what's saved.
+  document.addEventListener("input", e => {
+    const t = e.target;
+    if (t && t.matches && t.matches('.fin-pa-row [data-pa="amt"]')) t.classList.toggle("changed", t.value.trim() !== t.dataset.orig);
+  });
+  document.addEventListener("change", async e => {
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "financial") return;
     if (t.matches("[data-fin='days']")) { fin.days = +t.value; C.render(); }
+    if (t.matches("[data-fin-pa-days]")) {
+      if ($$(".fin-pa-row [data-pa]").some(i => i.value.trim() !== i.dataset.orig) && !(await M.confirmSheet({ title: "Discard changes?", message: "Amounts you've changed here aren't saved yet. Show a different range anyway?", submitLabel: "Discard", danger: true }))) { t.value = String(fin.paidDays); return; }
+      fin.paidDays = Number(t.value) || 30; try { localStorage.setItem("hh_fin_paiddays", String(fin.paidDays)); } catch (x) { /* storage off */ }
+      C.render();
+    }
     if (t.matches("[data-fin-bu-sort]")) {
       // Keep anything already typed in while re-sorting.
       const typed = {}; $$(".fin-bu-row").forEach(r => typed[r.dataset.id] = [r.querySelector('[data-bu="bal"]').value, r.querySelector('[data-bu="date"]').value]);

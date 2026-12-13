@@ -1583,3 +1583,8 @@ body.scan-open { overflow: hidden; }
 .am-actions .btn { flex: 1; justify-content: center; }
 .file-current { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .file-remove { color: var(--danger, #e5604f); }
+/* Update paid amounts: one amount box per payment; a changed one is outlined. */
+.fin-pa-row .fin-bu-in { flex: 0 0 130px; }
+.fin-pa-row .fin-bu-in input { text-align: right; }
+.fin-pa-row .fin-bu-in input.changed { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.fin-pa-ro { margin-left: auto; font-weight: 600; }
