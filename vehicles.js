@@ -1,8 +1,8 @@
 /* Ayers Household - Vehicles screens
  * Vehicles home (vehicles, Insurance cards button, open follow-ups), one vehicle (details, features,
- * plates / service: intervals, visits, odometer / insurance: current card, past cards, registration),
- * the service visit form (lines that add up, Tax and Shipping lines), insurance policies applied to
- * several vehicles, and the lists (places, features, actions, dropdowns).
+ * plates / service: intervals, visits, odometer / insurance & registration: the auto policy in effect
+ * (from the Insurance module), registrations), the service visit form (lines that add up, Tax and
+ * Shipping lines), accident claims, and the lists (places, features, actions, dropdowns).
  * Data comes from vehicles.load; simple adds and edits use the shared module engine (modules.js).
  */
 (function () {
@@ -10,7 +10,7 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const vh = { data: null, loading: false, error: "", showPast: false, from: "", to: "" };
+  const vh = { data: null, loading: false, error: "" };
   const IC = {
     car: svg('<path d="M5 16V11.5l1.8-4.2A2 2 0 0 1 8.6 6h6.8a2 2 0 0 1 1.8 1.3L19 11.5V16"/><path d="M3.5 16h17v2.5h-17z"/><path d="M5 11.5h14"/>'),
     card: svg('<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>'),
@@ -42,12 +42,11 @@
   const day = s => s ? M.fmtDay(s, { weekday: undefined, year: "numeric" }) : "";
   const see = area => M.can(ctx, area, "view");
   const plateNow = id => rows("plates").filter(p => p["Vehicle ID"] === id && !p["End Date"]).sort((a, b) => String(b["Start Date"]).localeCompare(String(a["Start Date"])))[0];
-  const policyOf = card => card ? byId("policies", card["Policy ID"]) : null;
   const mdy = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? m[2] + "/" + m[3] + "/" + m[1].slice(2) : ""; };
-  // Insurance card label: vehicle (bold) / from – to (mm/dd/yy) / provider, policy number.
-  const cardLabel = (p, v) => '<b class="vh-cl-v">' + esc(vName(v)) + '</b><span class="vh-cl-d">' + esc(mdy(p["Start Date"]) + " – " + mdy(p["End Date"])) + '</span>' +
-    '<span class="vh-cl-p">' + esc([placeName(p["Carrier"]), p["Policy Number"]].filter(Boolean).join(", ")) + '</span>';
-  const currentCard = vid => { const id = (D().current || {})[vid]; return id ? byId("cards", id) : null; };
+  // Insurance lives in its own module; Vehicles gets each vehicle's current auto ID card and the policy names.
+  const insCard = vid => (D().insCards || {})[vid] || null;
+  const insPolicy = id => (D().insPolicies || {})[id] || null;
+  const insVisible = () => C.state.modules.some(m => m.key === "insurance" && m.status === "Active");
 
   async function load(silent) {
     vh.loading = true; if (!silent) vh.error = "";
@@ -72,7 +71,6 @@
         case "features": return r["Feature"];
         case "actions": return r["Category"] + " › " + r["Action"];
         case "visits": return day(r["Date"]) + " · " + vName(vehicle(r["Vehicle ID"]));
-        case "policies": return placeName(r["Carrier"]) + " " + r["Policy Number"] + " (" + day(r["Start Date"]) + " – " + day(r["End Date"]) + ")";
         case "lists": return r["Value"];
         default: return r[ctx.schema(t).fields[0].name] || "";
       }
@@ -80,7 +78,6 @@
     title: (t, r) => {
       switch (t) {
         case "vehicles": return vName(r);
-        case "cards": return "Insurance card · " + vName(vehicle(r["Vehicle ID"]));
         case "registrations": return "Registration · " + vName(vehicle(r["Vehicle ID"]));
         case "odometer": return miles(r["Mileage"]) + " on " + day(r["Date"]);
         case "intervals": return actionName(r["Action ID"]) + " interval";
@@ -94,8 +91,10 @@
       }
     },
     singular: t => ({ parts: "part", vehicles: "vehicle", places: "place", features: "feature", actions: "action", plates: "license plate", odometer: "odometer reading",
-      intervals: "interval", registrations: "registration", cards: "insurance card", policies: "policy", lists: "list value",
+      intervals: "interval", registrations: "registration", lists: "list value",
       claims: "claim", cparties: "person", cmoney: "money entry", clog: "log entry", cdocs: "document" }[t] || "entry"),
+    // "Our policy" on a claim: an auto policy from Insurance.
+    xrefChoices: (f, v) => Object.keys(D().insPolicies || {}).map(k => ({ value: k, label: insPolicy(k).label })).filter(x => x.value === v || /\bAuto\b/.test(x.label)),
     hideField: (t, name, values, row) => t === "registrations" && name === "Task Done" && !(row && row["Renewal Task"] === true),
     onFormReady: (t, form, row) => {
       if (t === "registrations") {
@@ -254,40 +253,6 @@
     });
   }
 
-  // ------------------------------------------------------------------
-  // Insurance policy for one or more vehicles (a card image each)
-  // ------------------------------------------------------------------
-  function policyForm(vid) {
-    const t = ctx.schema("policies");
-    const vs = rows("vehicles").filter(v => !sold(v) || v["Vehicle ID"] === vid);
-    const body = t.fields.map(f => M.fieldHtml(ctx, "policies", f, f.name === "Start Date" ? M.isoDay(new Date()) : undefined, {})).join("") +
-      '<div class="field"><label>Vehicles on this policy <span class="req">*</span></label><div class="vh-polveh">' + vs.map(v =>
-        '<div class="vh-polrow"><label class="check"><input type="checkbox" data-pv="' + esc(v["Vehicle ID"]) + '"' + (!vid || v["Vehicle ID"] === vid ? " checked" : "") + '> ' + esc(vLabel(v)) + '</label>' +
-        M.filePicker(v["Vehicle ID"], "Card image") + '</div>').join("") + '</div>' +
-      '<div class="hint">Each vehicle gets its own card; add each card’s image here or later.</div></div>';
-    let formEl;
-    C.openSheet({
-      title: "Add insurance policy", body: body, submitLabel: "Add",
-      onReady: form => {
-        formEl = form; M.wireAddNew(ctx, "policies", form); M.wireFiles(ctx, form, null, "cards", { fieldOf: () => "Card", valuesOf: key => ({ "Vehicle ID": key }) });
-      },
-      onSubmit: async v => {
-        const values = {};
-        t.fields.forEach(f => { if (f.name in v && v[f.name] !== "__new__") values[f.name] = v[f.name]; });
-        const ids = $$("input[data-pv]", formEl).filter(i => i.checked).map(i => i.dataset.pv);
-        if (!ids.length) throw new Error("Pick at least one vehicle.");
-        const files = {};
-        M.pickedFiles(formEl).forEach(p => { files[p.field] = p.files; });
-        const res = await ctx.save("vehicles.addPolicy", { values: values, vehicles: ids }, "Policy added");
-        if (!res) return false;
-        for (let k = 0; k < ids.length; k++) {
-          if (files[ids[k]] && res.cards && res.cards[k]) { try { await M.uploadFile(ctx, "cards", res.cards[k], "Card", files[ids[k]]); } catch (err) { toast(err.message, true); } }
-        }
-        return true;
-      }
-    });
-  }
-
   // Features: tick the Yes/No ones, type the values.
   function featuresForm(vid) {
     const have = {};
@@ -338,8 +303,8 @@
     };
     const tileBtn = (attrs, icon, label, info, cls) => '<a class="home-link ' + (cls || "") + '" ' + attrs + '><span class="home-icon">' + icon + '</span><span class="home-text"><span class="home-label">' + esc(label) + '</span>' +
       (info ? '<span class="home-info">' + esc(info) + '</span>' : "") + '</span></a>';
-    const nCur = Object.keys(D().current || {}).filter(k => { const v = vehicle(k); return v && !sold(v); }).length;
-    const tiles = (see("insurance") ? tileBtn('href="#/vehicles/cards"', IC.card, "Insurance cards", plural(nCur, "current card"), "vh-cards-btn") : "") +
+    const nCur = Object.keys(D().insCards || {}).filter(k => { const v = vehicle(k); return v && !sold(v); }).length;
+    const tiles = (D().insOn && insVisible() ? tileBtn('href="#/insurance/cards"', IC.card, "Insurance cards", plural(nCur, "current card"), "vh-cards-btn") : "") +
       (can("visits", "add") ? tileBtn('href="#/vehicles" role="button" data-vh="new-visit"', IC.wrench, "Service entry", "Log a service visit") : "") +
       (see("claims") ? tileBtn('href="#/vehicles/claims"', IC.claim, "Accident claims", (n => n ? plural(n, "open claim") : "None open")(rows("claims").filter(c => !claimClosed(c)).length)) : "");
     const ins = tiles ? '<div class="home-grid vh-tiles">' + tiles + '</div>' : "";
@@ -387,10 +352,10 @@
     const v = vehicle(vid);
     if (!v) return { title: "Vehicle", back: true, html: '<div class="card"><div class="empty">That vehicle isn’t here any more.</div></div>' };
     if (!tab && !see("vehicles")) tab = see("service") ? "service" : see("insurance") ? "insurance" : "claims";
-    const cur = see("insurance") ? currentCard(vid) : null;
+    const cur = insCard(vid), showIns = D().insOn && insVisible();
     const head = '<div class="card hero vh-hero">' + (v["Photo"] ? M.fileHtml(ctx, v["Photo"], "vh-photo") : "") +
       '<h2>' + esc(vName(v)) + '</h2><div class="meta">' + esc([v["Vehicle ID"], v["Trim"], v["Primary Driver"] ? "Driver: " + M.userName(ctx, v["Primary Driver"]) : "", sold(v) ? "Sold" : ""].filter(Boolean).join(" · ")) + '</div>' +
-      (see("insurance") ? '<div class="actions">' + (cur ? '<a class="btn primary" href="#/vehicles/card/' + encodeURIComponent(cur["Card ID"]) + '">' + IC.card + ' Insurance card</a>' : '<span class="pill vh-over">No current insurance card</span>') + '</div>' : "") + '</div>';
+      (showIns ? '<div class="actions">' + (cur ? '<a class="btn primary" href="#/insurance/card/' + encodeURIComponent(vid) + '">' + IC.card + ' Insurance card</a>' : '<span class="pill vh-over">No current insurance card</span>') + '</div>' : "") + '</div>';
     let body = "";
     if (tab === "service") body = vehService(v);
     else if (tab === "insurance") body = vehInsurance(v);
@@ -475,23 +440,25 @@
 
   function vehInsurance(v) {
     const vid = v["Vehicle ID"], today = D().today;
-    const cur = currentCard(vid);
-    const cards = rows("cards").filter(c => c["Vehicle ID"] === vid).map(c => ({ c: c, p: policyOf(c) })).filter(x => x.p)
-      .sort((a, b) => String(b.p["Start Date"]).localeCompare(String(a.p["Start Date"])));
-    const cardRow = x => '<a class="list-item" href="#/vehicles/card/' + encodeURIComponent(x.c["Card ID"]) + '">' + (x.c["Card"] ? M.fileHtml(ctx, x.c["Card"], "thumb") : '<span class="thumb">' + IC.card + '</span>') +
-      '<div class="body vh-cl">' + cardLabel(x.p, v) + '</div>' +
-      (x.c === cur ? '<span class="pill vh-ok">Current</span>' : x.p["End Date"] < today ? '<span class="pill">Expired</span>' : x.p["Start Date"] > today ? '<span class="pill">Upcoming</span>' : "") + '</a>';
+    const cur = insCard(vid), showIns = D().insOn && insVisible();
+    // The auto policy in effect (from Insurance): card, policy, dates, roadside and claims phones.
+    const insHtml = !showIns ? "" : cur ? '<div class="card list"><a class="list-item" href="#/insurance/card/' + encodeURIComponent(vid) + '">' + (cur.file ? M.fileHtml(ctx, cur.file, "thumb") : '<span class="thumb">' + IC.card + '</span>') +
+        '<div class="body vh-cl"><b class="vh-cl-v">' + esc(vName(v)) + '</b><span class="vh-cl-d">' + esc(mdy(cur.start) + " – " + mdy(cur.end)) + '</span><span class="vh-cl-p">' + esc([cur.carrier, cur.policyNumber].filter(Boolean).join(", ")) + '</span>' +
+        (cur.fromEarlierTerm ? '<span class="vh-cl-e">Card from the last term</span>' : !cur.file ? '<span class="vh-cl-e">No card image yet</span>' : "") + '</div><span class="pill vh-ok">Current</span></a>' +
+        (cur.roadside ? '<div class="list-item"><div class="body"><div class="title">Roadside assistance</div><div class="sub">' + M.phoneLink(cur.roadside) + '</div></div></div>' : "") +
+        (cur.claims ? '<div class="list-item"><div class="body"><div class="title">Report a claim</div><div class="sub">' + M.phoneLink(cur.claims) + '</div></div></div>' : "") +
+        '<a class="list-item" href="#/insurance/p/' + encodeURIComponent(cur.policyId) + '"><div class="body"><div class="title">Open the policy</div><div class="sub">Coverages, documents, bill, past terms</div></div><span class="thumb">' + ICONS.next + '</span></a></div>'
+      : '<div class="card"><div class="empty">No current auto policy covers this vehicle. Add it to a policy in <a href="#/insurance">Insurance</a>.</div></div>';
     const allRegs = rows("registrations").filter(r => r["Vehicle ID"] === vid).sort((a, b) => String(b["Expires"]).localeCompare(String(a["Expires"])));
     const regs = vh.pastRegs ? allRegs : allRegs.slice(0, 1);
     const regRow = r => '<div class="list-item" role="button" tabindex="0" data-mod-edit="registrations" data-id="' + esc(r["Registration ID"]) + '">' + (r["Card"] ? M.fileHtml(ctx, r["Card"], "thumb") : '<span class="thumb">' + IC.flag + '</span>') +
       '<div class="body"><div class="title">Expires ' + esc(day(r["Expires"])) + '</div><div class="sub">' + esc([r["Fee"] !== "" && r["Fee"] != null ? M.money(r["Fee"]) + " total" : "", r["Taxable Fee"] !== "" && r["Taxable Fee"] != null ? M.money(r["Taxable Fee"]) + " taxable" : "", r["Paid Date"] ? "Paid " + day(r["Paid Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
       (r["Renewal Task"] === true && r["Task Date"] ? '<div class="sub">Renewal task ' + esc(day(r["Task Date"])) + (r["Task Done"] === true ? " · done" : "") + '</div>' : "") + '</div>' +
       (r["Expires"] < today ? '<span class="pill vh-over">Expired</span>' : "") + '</div>';
-    return section("Insurance cards", '<div class="card list">' + (cards.map(cardRow).join("") || '<div class="empty">No insurance cards yet.</div>') + '</div>',
-        can("policies", "add") ? '<button class="link-btn" data-vh="add-policy" data-id="' + esc(vid) + '">+ Policy</button>' : "") +
-      section("Registration", '<div class="card list">' + (regs.map(regRow).join("") || '<div class="empty">No registrations yet.</div>') + '</div>' +
+    return (showIns ? section("Insurance", insHtml) : "") +
+      (!see("insurance") ? "" : section("Registration", '<div class="card list">' + (regs.map(regRow).join("") || '<div class="empty">No registrations yet.</div>') + '</div>' +
         (allRegs.length > 1 ? '<label class="check vh-pasttoggle"><input type="checkbox" data-vh="pastregs"' + (vh.pastRegs ? " checked" : "") + '> Show past registrations (' + (allRegs.length - 1) + ')</label>' : ""),
-        can("registrations", "add") ? '<button class="link-btn" data-vh="add-reg" data-id="' + esc(vid) + '">+ Add</button>' : "");
+        can("registrations", "add") ? '<button class="link-btn" data-vh="add-reg" data-id="' + esc(vid) + '">+ Add</button>' : ""));
   }
 
   function viewVisit(id) {
@@ -510,47 +477,6 @@
       (x["Receipt"] ? section("Receipt", '<div class="card vh-file">' + M.fileHtml(ctx, x["Receipt"], "vh-receipt") + '</div>') : "") +
       (x["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(x["Notes"]) + '</div></div>') : "");
     return { title: "Service visit", back: true, html: html };
-  }
-
-  // Insurance cards: current card for each vehicle; past cards with a tick box, filtered by entry date.
-  function viewCards() {
-    const today = D().today;
-    const curIds = Object.values(D().current || {});
-    const all = rows("cards").map(c => ({ c: c, p: policyOf(c), v: vehicle(c["Vehicle ID"]) })).filter(x => x.p && x.v);
-    const tile = x => '<a class="card vh-cardtile" href="#/vehicles/card/' + encodeURIComponent(x.c["Card ID"]) + '">' +
-      (x.c["Card"] ? M.fileHtml(ctx, x.c["Card"], "vh-cardimg") : '<div class="vh-cardimg vh-noimg">' + IC.card + '<span>No image yet</span></div>') +
-      '<div class="vh-cardcap vh-cl">' + cardLabel(x.p, x.v) + '</div></a>';
-    const current = all.filter(x => curIds.indexOf(x.c["Card ID"]) !== -1 && !sold(x.v)).sort((a, b) => vName(a.v).localeCompare(vName(b.v)));
-    const noCard = rows("vehicles").filter(v => !sold(v) && !(D().current || {})[v["Vehicle ID"]]);
-    let past = all.filter(x => curIds.indexOf(x.c["Card ID"]) === -1);
-    const entry = x => String(x.c["Added At"] || "").slice(0, 10);
-    if (vh.from) past = past.filter(x => entry(x) >= vh.from);
-    if (vh.to) past = past.filter(x => entry(x) <= vh.to);
-    past.sort((a, b) => entry(b).localeCompare(entry(a)));
-    const pastHtml = vh.showPast ? '<div class="vh-filter"><label>Entered from <input type="date" data-vh="from" value="' + esc(vh.from) + '"></label><label>to <input type="date" data-vh="to" value="' + esc(vh.to) + '"></label></div>' +
-      '<div class="card list">' + (past.map(x => '<a class="list-item" href="#/vehicles/card/' + encodeURIComponent(x.c["Card ID"]) + '">' + (x.c["Card"] ? M.fileHtml(ctx, x.c["Card"], "thumb") : '<span class="thumb">' + IC.card + '</span>') +
-        '<div class="body vh-cl">' + cardLabel(x.p, x.v) + '<span class="vh-cl-e">Entered ' + esc(mdy(entry(x))) + '</span></div>' +
-        (x.p["End Date"] < today ? '<span class="pill">Expired</span>' : '<span class="pill">Upcoming</span>') + '</a>').join("") || '<div class="empty">No past cards' + (vh.from || vh.to ? " entered in those dates" : "") + '.</div>') + '</div>' : "";
-    const html = (can("policies", "add") ? '<div class="actions" style="margin:0 0 8px"><button class="btn" data-vh="add-policy">' + ICONS.plus + 'Add policy</button></div>' : "") +
-      (current.length ? '<div class="vh-cardgrid">' + current.map(tile).join("") + '</div>' : '<div class="card"><div class="empty">No current insurance cards.</div></div>') +
-      (noCard.length ? '<p class="hint">No current card: ' + esc(noCard.map(vName).join(", ")) + '</p>' : "") +
-      '<label class="check vh-pasttoggle"><input type="checkbox" data-vh="past"' + (vh.showPast ? " checked" : "") + '> Show past cards</label>' + pastHtml;
-    return { title: "Insurance cards", back: true, html: html };
-  }
-
-  function viewCard(id) {
-    const c = byId("cards", id);
-    if (!c) return { title: "Insurance card", back: true, html: '<div class="card"><div class="empty">That card isn’t here any more.</div></div>' };
-    const p = policyOf(c), v = vehicle(c["Vehicle ID"]), today = D().today;
-    const carrier = p && byId("places", p["Carrier"]);
-    const state = !p ? "" : p["End Date"] < today ? "Expired" : p["Start Date"] > today ? "Not in effect yet" : "In effect";
-    const html = (c["Card"] ? '<div class="card vh-file">' + M.fileHtml(ctx, c["Card"], "vh-cardbig") + '</div>' : '<div class="card"><div class="empty">No card image yet.</div></div>') +
-      kv([["Vehicle", vLabel(v)], ["Carrier", carrier ? carrier["Name"] : ""], ["Policy", p ? p["Policy Number"] : ""], ["Effective", p ? day(p["Start Date"]) : ""], ["Expires", p ? day(p["End Date"]) : ""],
-          ["Status", state], ["Carrier phone", carrier && carrier["Phone"] ? M.phoneLink(carrier["Phone"]) : "", true], ["Notes", c["Notes"]]]) +
-      '<div class="actions">' + (can("cards", "edit", c) ? '<button class="btn" data-mod-edit="cards" data-id="' + esc(id) + '">' + (c["Card"] ? "Change card image" : "Add card image") + '</button>' : "") +
-        (p && can("policies", "edit", p) ? '<button class="btn" data-mod-edit="policies" data-id="' + esc(p["Policy ID"]) + '">Edit policy</button>' : "") +
-        (p && can("cards", "add") ? '<button class="btn" data-vh="policy-add-veh" data-id="' + esc(p["Policy ID"]) + '">Add a vehicle to this policy</button>' : "") + '</div>';
-    return { title: vName(v) || "Insurance card", back: true, html: html };
   }
 
   function viewLists() {
@@ -635,7 +561,7 @@
       (main.indexOf(c["Status"]) === -1 ? '<span class="vc-step on side">' + esc(c["Status"]) + '</span>' : "") + '</div>';
     const addStep = edit ? M.addNew(ctx, { list: "Claim Status" }) : { attrs: "", opt: "" };
     const statusSel = edit ? '<select class="wk-status" data-vh-status="' + esc(id) + '" aria-label="Step"' + addStep.attrs + '>' + steps.map(x => '<option' + (x === c["Status"] ? " selected" : "") + '>' + esc(x) + '</option>').join("") + addStep.opt + '</select>' : '<span class="pill">' + esc(c["Status"]) + '</span>';
-    const pol = byId("policies", c["Policy ID"]), carrier = pol ? byId("places", pol["Carrier"]) : null;
+    const pol = insPolicy(c["Policy ID"]);
     const f = n => M.shownValue(ctx, ctx.schema("claims").fields.find(x => x.name === n), c[n]);
     const ph = n => c[n] ? M.phoneLink(c[n]) : "";
     const editBtn = part => edit ? '<button class="link-btn" data-vh="claim-edit" data-part="' + part + '" data-id="' + esc(id) + '">Edit</button>' : "";
@@ -684,7 +610,7 @@
       (c["Repair Through"] === "Our insurance" && /^(Them|Shared)$/.test(c["Fault"]) && ["Recovered", "Not needed"].indexOf(c["Recovery"]) === -1 ?
         '<div class="card vc-note">Repair is going through our insurance, but fault is ' + (c["Fault"] === "Them" ? "theirs" : "shared") + '. Our insurer recovers it from ' + esc(c["Their Insurer"] || "their insurer") +
         ' and our deductible should come back when they do. Recovery: <b>' + esc(c["Recovery"] || "Not started") + '</b></div>' : "") +
-      section("Insurance", kv([["Claim with", c["Claim With"]], ["Repair paid through", c["Repair Through"]], ["Recovery from their insurer", c["Repair Through"] === "Our insurance" ? c["Recovery"] : ""], ["Our policy", pol ? [carrier ? carrier["Name"] : "", pol["Policy Number"]].filter(Boolean).join(" · ") : ""], ["Carrier phone", carrier && carrier["Phone"] ? M.phoneLink(carrier["Phone"]) : "", true],
+      section("Insurance", kv([["Claim with", c["Claim With"]], ["Repair paid through", c["Repair Through"]], ["Recovery from their insurer", c["Repair Through"] === "Our insurance" ? c["Recovery"] : ""], ["Our policy", pol ? (pol.seeIt ? '<a href="#/insurance/p/' + encodeURIComponent(c["Policy ID"]) + '">' + esc(pol.label) + '</a>' : esc(pol.label)) : esc(c["Policy ID"] || ""), true], ["Claims phone", pol && pol.claims ? M.phoneLink(pol.claims) : "", true],
         ["Our claim #", c["Our Claim Number"]], ["Deductible", money(c["Deductible"])], ["Our adjuster", [esc(c["Our Adjuster"] || ""), ph("Our Adjuster Phone"), esc(c["Our Adjuster Email"] || "")].filter(Boolean).join(" · "), true],
         ["Their insurer", c["Their Insurer"]], ["Their claim #", c["Their Claim Number"]], ["Their adjuster", [esc(c["Their Adjuster"] || ""), ph("Their Adjuster Phone"), esc(c["Their Adjuster Email"] || "")].filter(Boolean).join(" · "), true]]) ||
         '<div class="card"><div class="empty">No insurance details yet.</div></div>', editBtn("insurance")) +
@@ -714,8 +640,8 @@
     switch (args[0] || "") {
       case "v": return viewVehicle(args[1], args[2] || "");
       case "visit": return viewVisit(args[1]);
-      case "cards": return viewCards();
-      case "card": return viewCard(args[1]);
+      // Insurance cards moved to the Insurance module (old links still work).
+      case "cards": case "card": setTimeout(() => location.replace("#/insurance/cards"), 0); return { title: "Insurance cards", back: true, html: '<div class="card"><div class="empty"><div class="spinner"></div></div></div>' };
       case "claims": return viewClaims();
       case "claim": return viewClaim(args[1]);
       case "places": return M.listView(ctx, { table: "places", title: "Places", label: r => r["Name"], sorts: [{ k: "type", label: "Type", group: r => r["Type"] }], subHtml: r => [esc(r["Type"] || ""), r["Phone"] ? M.phoneLink(r["Phone"]) : "", esc(r["Address"] || "")].filter(Boolean).join(" · ") });
@@ -850,8 +776,6 @@
         visitForm("", { "Vehicle ID": d.id, lines: [{ "Kind": "Service", "Category": a ? a["Category"] : "", "Action ID": d.action }] });
         break;
       }
-      case "add-policy": policyForm(d.id || ""); break;
-      case "policy-add-veh": M.recordForm(ctx, "cards", "", { prefill: { "Policy ID": d.id }, hide: ["Policy ID"], title: "Add a vehicle to this policy" }); break;
       case "add-action": M.recordForm(ctx, "actions", "", { prefill: { "Category": d.cat } }); break;
       case "fu-done":
         try { await ctx.save("vehicles.followUp", { id: d.id, done: true }, "Follow-up done"); } catch (err) { toast(err.message, true); }
@@ -861,9 +785,6 @@
   document.addEventListener("change", e => {
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "vehicles") return;
-    if (t.matches("[data-vh='past']")) { vh.showPast = t.checked; C.render(); }
     if (t.matches("[data-vh='pastregs']")) { vh.pastRegs = t.checked; C.render(); }
-    if (t.matches("[data-vh='from']")) { vh.from = t.value; C.render(); }
-    if (t.matches("[data-vh='to']")) { vh.to = t.value; C.render(); }
   });
 })();

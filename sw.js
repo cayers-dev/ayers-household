@@ -1,10 +1,10 @@
 // Ayers Household service worker: caches the app shell so it opens fast.
 // Data always comes live from the server and is never cached here.
-const V = "98";
+const V = "99";
 const CACHE = "hh-shell-v" + V;
 // Files the page loads with ?v=<version> never change under that address, so they're served
 // straight from this cache (no network round trip each time the app opens).
-const VERSIONED = ["styles.css", "config.js", "app.js", "modules.js", "scan.js", "hockey.js", "shopping.js", "vehicles.js", "tasks.js", "financial.js", "pets.js", "work.js", "inventory.js", "home.js", "drinks.js"];
+const VERSIONED = ["styles.css", "config.js", "app.js", "modules.js", "scan.js", "hockey.js", "shopping.js", "vehicles.js", "tasks.js", "financial.js", "pets.js", "work.js", "inventory.js", "home.js", "drinks.js", "insurance.js"];
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/apple-touch-icon.png"]
   .concat(VERSIONED.map(f => f + "?v=" + V));
 

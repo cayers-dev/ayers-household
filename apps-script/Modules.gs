@@ -22,7 +22,7 @@
 // All module definitions, by key. (A function, not a top-level object, so
 // file load order in the Apps Script project never matters.)
 function modDefs_() {
-   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_(), inventory: inventoryDef_(), home: homeDef_(), drinks: drinksDef_() };
+   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_(), inventory: inventoryDef_(), home: homeDef_(), drinks: drinksDef_(), insurance: insuranceDef_() };
 }
 
 const MOD_SYSTEM_COLS = ["Added By", "Added At", "Updated By", "Updated At", "Deleted", "Deleted By", "Deleted At"];
@@ -298,6 +298,9 @@ function modClean_(def, t, raw, user, before) {
          const target = modRows_(def, f.ref).find(r => r[rt.id] === v);
          if (!target) throw coreError_("INVALID", (f.label || f.name) + ": that choice no longer exists. Refresh and try again.");
          if (rt.kind === "list" && target["Active"] === false) throw coreError_("INVALID", (f.label || f.name) + ": that choice is turned off.");
+      } else if (v !== "" && f.type === "xref" && !same) {
+         // A record in another module (f.module / f.table): the module says whether it exists.
+         if (!def.xrefOk || !def.xrefOk(f, v)) throw coreError_("INVALID", (f.label || f.name) + ": that choice no longer exists. Refresh and try again.");
       } else if (v !== "" && f.type === "user" && !same) {
          if (!coreGetUsers_().some(u => u.id === v)) throw coreError_("INVALID", (f.label || f.name) + ": unknown person.");
       } else if (v !== "" && f.type === "phone") {

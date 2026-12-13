@@ -25,7 +25,6 @@
 
 const VEHICLES_SPREADSHEET_ID = "1spX9TvEBZmgMldih9K_x_izrpjTB18mKXpfdYVZzNt4";
 const VEHICLES_FOLDERS = {
-   cards:         { id: "1RqVcbjCZ_ESOs0X3NL_hL9jeO5vp_hsx", label: "Insurance" },
    registrations: { id: "1RCdJQw1pPYYIUYcb6F3SdHD8oB7_4DHf", label: "Registration" },
    visits:        { id: "1019YLLp3e4fwLuXRiKAo7u1ZkSNx5-Ii", label: "Receipt" },
    vehicles:      { id: "17FwfscbZdCHm-N6ZJXCEdXF9BxUT3tzn", label: "Photo" },
@@ -172,24 +171,6 @@ function vehiclesDef_() {
                { name: "Source", type: "text", hint: "Where the interval comes from" },
                { name: "Notes", type: "longtext" }
             ] },
-         policies: { tab: "Insurance Policies", label: "Insurance Policies", id: "Policy ID", prefix: "POL-", kind: "record", area: "insurance",
-            title: (r, def) => [vehPlaceName_(def, r["Carrier"]), r["Policy Number"]].filter(Boolean).join(" "),
-            fields: [
-               { name: "Carrier", type: "ref", ref: "places", required: true },
-               { name: "Policy Number", type: "text", required: true },
-               { name: "Start Date", label: "Effective Date", type: "date", required: true },
-               { name: "End Date", label: "Expiration Date", type: "date", required: true },
-               { name: "Premium", type: "money" },
-               { name: "Notes", type: "longtext" }
-            ] },
-         cards: { tab: "Insurance Cards", label: "Insurance Cards", id: "Card ID", prefix: "CRD-", kind: "record", area: "insurance",
-            unique: ["Policy ID", "Vehicle ID"], title: (r, def) => vehVehicleName_(def, r["Vehicle ID"]),
-            fields: [
-               { name: "Policy ID", label: "Policy", type: "ref", ref: "policies", required: true },
-               { name: "Vehicle ID", label: "Vehicle", type: "ref", ref: "vehicles", required: true },
-               { name: "Card", label: "Card image", type: "file" },
-               { name: "Notes", type: "text" }
-            ] },
          registrations: { tab: "Registrations", label: "Registrations", id: "Registration ID", prefix: "REG-", kind: "record", area: "insurance",
             title: r => "Expires " + vehNiceDate_(r["Expires"]),
             fields: [
@@ -226,7 +207,7 @@ function vehiclesDef_() {
                  hint: "Our insurance gets the repair started even when they're at fault; our insurer then recovers it from theirs" },
                { name: "Recovery", label: "Recovery from their insurer", type: "choice", options: ["Not started", "Requested", "In progress", "Recovered", "Partly recovered", "Not needed"],
                  hint: "When our insurer paid but they're at fault: our insurer collects from theirs and our deductible comes back" },
-               { name: "Policy ID", label: "Our policy", type: "ref", ref: "policies", hint: "Fills in from the vehicle's insurance card on the accident date" },
+               { name: "Policy ID", label: "Our policy", type: "xref", module: "insurance", table: "policies", hint: "Fills in from Insurance: the vehicle's auto policy on the accident date" },
                { name: "Our Claim Number", label: "Our claim #", type: "text" },
                { name: "Deductible", type: "money" },
                { name: "Our Adjuster", type: "text" },
@@ -317,6 +298,8 @@ function vehiclesDef_() {
       lists: ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Service Category", "Part",
          "Claim Status", "Claim Checklist", "Claim Money", "Claim Document Type", "Claim Contact Type"],
       beforeSave: vehBeforeSave_,
+      // "Our policy" on a claim is a policy in Insurance.
+      xrefOk: (f, v) => f.module === "insurance" && typeof insuranceDef_ === "function" && modRows_(insuranceDef_(), "policies").some(p => p["Policy ID"] === v),
       afterSave: vehAfterSave_,
       afterDelete: vehAfterDelete_,
       home: vehiclesHome_,
@@ -324,7 +307,6 @@ function vehiclesDef_() {
          load:      { fn: vehiclesLoad_ },
          file:      { fn: vehiclesFile_ },
          saveVisit: { fn: vehiclesSaveVisit_, write: true },
-         addPolicy: { fn: vehiclesAddPolicy_, write: true },
          upload:    { fn: vehiclesUpload_, write: true },
          fileName:  { fn: vehFileName_ },
          clearFile: { fn: vehiclesClearFile_, write: true },
@@ -447,26 +429,12 @@ function vehIntervalStatus_(def, vehicle, days) {
    }).sort((a, b) => (a.dueDate ? 0 : 1) - (b.dueDate ? 0 : 1) || String(a.dueDate).localeCompare(String(b.dueDate)) || a.action.localeCompare(b.action));
 }
 
-// The vehicle's insurance card in force today (latest effective date), or null.
-function vehCurrentCard_(def, vehicleId, today) {
-   today = today || vehToday_();
-   let best = null;
-   modRows_(def, "cards").filter(c => c["Vehicle ID"] === vehicleId).forEach(c => {
-      const p = vehFind_(def, "policies", c["Policy ID"]);
-      if (!p || p["Deleted"] || !(p["Start Date"] <= today && today <= p["End Date"])) return;
-      if (!best || String(p["Start Date"]) > String(best.policy["Start Date"])) best = { card: c, policy: p };
-   });
-   return best;
-}
-
 // ------------------------------------------------------------
 // Save rules
 // ------------------------------------------------------------
 function vehBeforeSave_(tableKey, values, before, user, req) {
    const def = vehiclesDef_();
    const merged = Object.assign({}, before || {}, values);
-   if (tableKey === "policies" && merged["Start Date"] && merged["End Date"] && String(vehIso_(merged["End Date"])) < String(vehIso_(merged["Start Date"])))
-      throw coreError_("INVALID", "The expiration date is before the effective date.");
    if (tableKey === "vfeatures" && merged["Feature ID"]) {
       const f = vehFind_(def, "features", merged["Feature ID"]);
       if (f && f["Kind"] === "Value" && !String(merged["Value"] || "").trim()) throw coreError_("INVALID", "Enter a value for " + f["Feature"] + ".");
@@ -483,12 +451,9 @@ function vehBeforeSave_(tableKey, values, before, user, req) {
    if (tableKey === "claims") {
       const v = vehFind_(def, "vehicles", merged["Vehicle ID"]);
       if (!before && !merged["Driver"] && v && v["Primary Driver"]) values["Driver"] = v["Primary Driver"];
-      // Our policy: the vehicle's insurance card whose policy covers the accident date.
-      if (!merged["Policy ID"] && merged["Vehicle ID"] && merged["Accident Date"]) {
-         const d = vehIso_(merged["Accident Date"]);
-         const pol = modRows_(def, "cards").filter(c => c["Vehicle ID"] === merged["Vehicle ID"]).map(c => vehFind_(def, "policies", c["Policy ID"]))
-            .find(p => p && !p["Deleted"] && vehIso_(p["Start Date"]) <= d && vehIso_(p["End Date"]) >= d);
-         if (pol) values["Policy ID"] = pol["Policy ID"];
+      // Our policy: the vehicle's auto policy (Insurance) that covers the accident date.
+      if (!merged["Policy ID"] && merged["Vehicle ID"] && merged["Accident Date"] && typeof insAutoPolicyOn_ === "function") {
+         try { const pid = insAutoPolicyOn_(merged["Vehicle ID"], vehIso_(merged["Accident Date"])); if (pid) values["Policy ID"] = pid; } catch (e) { console.warn("Claim policy not filled in: " + e); }
       }
       if (merged["Rental Start"] && merged["Rental End"] && vehIso_(merged["Rental End"]) < vehIso_(merged["Rental Start"])) throw coreError_("INVALID", "The rental return date is before the rental start.");
       if (values["Rental Paid By"] === "Us") values["Rental Paid By"] = "Self";
@@ -573,13 +538,12 @@ function vehiclesLoad_(req, user) {
       features: modRows_(def, "features"), actions: modRows_(def, "actions"),
       vfeatures: see("vehicles") ? modRows_(def, "vfeatures") : [], plates: see("vehicles") ? modRows_(def, "plates") : [],
       parts: see("vehicles") || see("service") ? modRows_(def, "parts") : [],
-      visits: [], lines: [], odometer: [], intervals: [], policies: [], cards: [], registrations: [],
+      visits: [], lines: [], odometer: [], intervals: [], registrations: [],
       claims: [], cparties: [], cmoney: [], clog: [], cdocs: [],
-      status: {}, current: {}, today: vehToday_(), loans: {}
+      status: {}, insCards: {}, insPolicies: {}, today: vehToday_(), loans: {}
    };
    if (see("claims")) {
       ["claims", "cparties", "cmoney", "clog", "cdocs"].forEach(k => out[k] = modRows_(def, k));
-      if (!see("insurance")) { out.policies = modRows_(def, "policies"); out.cards = modRows_(def, "cards"); }   // to show the claim's policy
    }
    // Loans on each vehicle (Financial), only for people who can see Financial ▸ Loans.
    if (typeof finVehicleLoans_ === "function") { try { out.loans = finVehicleLoans_(user); } catch (e) { console.warn("Vehicle loans: " + e); } }
@@ -596,9 +560,10 @@ function vehiclesLoad_(req, user) {
          };
       });
    }
-   if (see("insurance")) {
-      ["policies", "cards", "registrations"].forEach(k => out[k] = modRows_(def, k));
-      out.vehicles.forEach(v => { const c = vehCurrentCard_(def, v["Vehicle ID"], out.today); if (c) out.current[v["Vehicle ID"]] = c.card["Card ID"]; });
+   if (see("insurance")) out.registrations = modRows_(def, "registrations");
+   // Insurance (its own module): each vehicle's current auto ID card, and policy names for claims.
+   if (typeof insVehicleCards_ === "function") {
+      try { out.insCards = insVehicleCards_(user); out.insPolicies = insPolicyLabels_(user); out.insOn = insModuleOn_("insurance"); } catch (e) { console.warn("Insurance for vehicles: " + e); }
    }
    return out;
 }
@@ -660,22 +625,6 @@ function vehiclesSaveVisit_(req, user) {
    modRows_(def, "lines").filter(l => l["Visit ID"] === visitId).forEach(l => { if (l["Follow Up Date"] || had[l["Line ID"]]) vehFollowUpTask_(def, l, visitNow, user); delete had[l["Line ID"]]; });
    Object.keys(had).forEach(id => { try { tasksUpsertAuto_("vehicles:" + id, null, user); } catch (e) { console.warn(e); } });
    return { id: visitId, total: total };
-}
-
-// req: { values: { policy fields }, vehicles: [Vehicle ID] } -> one policy and a card for each vehicle.
-function vehiclesAddPolicy_(req, user) {
-   const def = vehiclesDef_(), tp = def.tables.policies, tc = def.tables.cards;
-   modRequire_(user, def, tp, "add", null, req.values || {});
-   let values = modClean_(def, tp, req.values || {}, user, null);
-   values = vehBeforeSave_("policies", values, null, user, req);
-   modCheckRequired_(tp, values);
-   const ids = (req.vehicles || []).filter((v, i, a) => v && a.indexOf(v) === i);
-   if (!ids.length) throw coreError_("INVALID", "Pick at least one vehicle for this policy.");
-   ids.forEach(id => { if (!modRows_(def, "vehicles").some(v => v["Vehicle ID"] === id)) throw coreError_("INVALID", "That vehicle no longer exists. Refresh and try again."); });
-   const policyId = modInsert_(def, "policies", values, user);
-   const cards = modBulkInsert_(def, "cards", ids.map(id => ({ "Policy ID": policyId, "Vehicle ID": id })), user);
-   modLog_(def, user, "Add", tc.label, policyId, ids.map(id => vehVehicleName_(def, id)).join(", "));
-   return { id: policyId, cards: cards };
 }
 
 // Default file name: "<vehicle or claim> – <what> – <date>".
@@ -935,14 +884,6 @@ function vehiclesHome_(user, days) {
             .forEach(l => { push(v, "Follow up: " + (l["Follow Up"] || "service"), l["Follow Up Date"], "#/vehicles/visit/" + encodeURIComponent(l["Visit ID"])); dueCount++; });
       }
       if (see("insurance")) {
-         const cur = vehCurrentCard_(def, vid, today);
-         const hasCards = modRows_(def, "cards").some(c => c["Vehicle ID"] === vid);
-         if (cur && cur.policy["End Date"] <= horizon) { push(v, "Insurance expires", cur.policy["End Date"], vh + "/insurance"); dueCount++; }
-         else if (!cur && hasCards) {
-            const last = modRows_(def, "cards").filter(c => c["Vehicle ID"] === vid).map(c => vehFind_(def, "policies", c["Policy ID"]))
-               .filter(p => p && !p["Deleted"] && p["End Date"] < today).sort((a, b) => String(b["End Date"]).localeCompare(String(a["End Date"])))[0];
-            if (last) { push(v, "Insurance expired", last["End Date"], vh + "/insurance"); dueCount++; }
-         }
          const reg = modRows_(def, "registrations").filter(r => r["Vehicle ID"] === vid).sort((a, b) => String(b["Expires"]).localeCompare(String(a["Expires"])))[0];
          if (reg && reg["Expires"] <= horizon) { push(v, "Registration expires", reg["Expires"], vh + "/insurance"); dueCount++; }
       }

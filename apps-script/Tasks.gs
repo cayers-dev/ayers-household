@@ -164,6 +164,9 @@ function tasksAfterDone_(def, row, user) {
    if (/^vehicles:/.test(key) && typeof vehFollowUpDone_ === "function") {
       try { vehFollowUpDone_(key.slice(9), true, user); } catch (e) { console.warn("Vehicles follow-up not updated: " + e); }
    }
+   if (/^insurance:/.test(key) && typeof insTaskDone_ === "function") {
+      try { insTaskDone_(key.slice(10), user); } catch (e) { console.warn("Insurance term not updated: " + e); }
+   }
    if (/^pets:/.test(key) && typeof petsTaskDone_ === "function") {
       try { petsTaskDone_(key.slice(5), user); } catch (e) { console.warn("Pets entry not updated: " + e); }
    }

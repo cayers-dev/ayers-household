@@ -131,6 +131,7 @@
     if (f.type === "user") return userName(ctx, v);
     if (f.type === "users") return String(v).split(",").filter(Boolean).map(id => userName(ctx, id)).join(", ");
     if (f.type === "file") return v ? "File attached" : "";
+    if (f.type === "xref") { const c = (ctx.xrefChoices ? ctx.xrefChoices(f, v) : []).find(x => String(x.value) === String(v)); return c ? c.label : v; }
     if (f.type === "ref") {
       const rt = ctx.schema(f.ref), r = ctx.rows(f.ref).find(x => x[rt.id] === v);
       return r ? ctx.refLabel(f.ref, r) : v;
@@ -171,6 +172,14 @@
           '<option value="">' + (f.required ? "Choose…" : "") + '</option>' +
           choices.map(c => '<option value="' + esc(c.value) + '"' + (String(c.value) === String(v) ? " selected" : "") + '>' + esc(c.label) + '</option>').join("") +
           a.opt + '</select>';
+        break;
+      }
+      // A record in another module (a vehicle, pet, Financial bill…): choices come from the module's ctx.
+      case "xref": {
+        const choices = ctx.xrefChoices ? ctx.xrefChoices(f, v) : [];
+        if (v && !choices.some(c => String(c.value) === String(v))) choices.unshift({ value: v, label: v });
+        input = '<select id="' + id + '" name="' + esc(f.name) + '"' + req + '><option value="">' + (f.required ? "Choose…" : "") + '</option>' +
+          choices.map(c => '<option value="' + esc(c.value) + '"' + (String(c.value) === String(v) ? " selected" : "") + '>' + esc(c.label) + '</option>').join("") + '</select>';
         break;
       }
       case "users": {
