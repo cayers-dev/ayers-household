@@ -452,6 +452,37 @@
       '<input type="file" hidden data-file-scanned="' + esc(key) + '">' +
       (extra || "") + '<span class="file-picked"></span><button type="button" class="link-btn file-reset" hidden>Clear</button></div>';
   }
+  // "+ Add" for photo/document collections (claim documents, project photos): pick what it is,
+  // then Take photo (one image), Scan (one PDF) or Choose files (photos and/or PDFs, each its own entry).
+  // Resolves { kind, files, how } or null.
+  function addMedia(o) {
+    return new Promise(resolve => {
+      let done = false;
+      const kinds = o.kinds || [];
+      openSheet({
+        title: o.title || "Add photo or document", noSubmit: true,
+        body: (kinds.length ? '<div class="field"><label for="am-kind">' + esc(o.kindLabel || "What is it?") + '</label><select id="am-kind" data-am-kind>' +
+            kinds.map(k => '<option value="' + esc(k) + '"' + (k === o.kind ? " selected" : "") + '>' + esc(k) + '</option>').join("") + '</select></div>' : "") +
+          '<div class="am-btns">' +
+          '<label class="btn am-btn">' + CAM_ICON + '<span>Take photo</span><small>Saved as a photo</small><input type="file" accept="image/*" capture="environment" data-am="photo" hidden></label>' +
+          '<button type="button" class="btn am-btn" data-am-scan>' + SCAN_ICON + '<span>Scan</span><small>Saved as a PDF (1 or more pages)</small></button>' +
+          '<label class="btn am-btn">' + FILE_ICON + '<span>Choose files</span><small>Photos or PDFs on your phone</small><input type="file" accept="image/*,application/pdf" multiple data-am="choose" hidden></label>' +
+          '</div>',
+        onClose: () => { if (!done) resolve(null); },
+        onReady: (form, close) => {
+          const kind = () => { const k = form.querySelector("[data-am-kind]"); return k ? k.value : ""; };
+          const finish = (files, how) => { done = true; const k = kind(); close(); resolve({ kind: k, files: files, how: how }); };
+          form.addEventListener("change", e => { const i = e.target; if (i.dataset && i.dataset.am && i.files && i.files.length) finish(Array.from(i.files), i.dataset.am); });
+          form.querySelector("[data-am-scan]").addEventListener("click", async () => {
+            if (!window.HHScan) return;
+            const pages = await window.HHScan.open();
+            if (!pages.length) return;
+            try { finish([await window.HHScan.toPdf(pages)], "scan"); } catch (err) { toast("The scan couldn't be saved: " + err.message, true); }
+          });
+        }
+      });
+    });
+  }
   function pickedFiles(form) {
     return form ? $$(".file-pick", form).filter(p => p._files && p._files.length).map(p => ({ field: p.dataset.fileKey, file: p._files, files: p._files })) : [];
   }
@@ -791,6 +822,6 @@
     userName: userName, userLabel: userLabel, phone: phone, phoneLink: phoneLink,
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
-    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
+    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
   };
 })();

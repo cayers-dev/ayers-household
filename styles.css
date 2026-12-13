@@ -1567,3 +1567,8 @@ body.scan-open { overflow: hidden; }
 .scan .scan-modes button { background: #1e2e35; color: #e4eff2; border-color: #2a3d44; }
 .scan .scan-modes button.on { background: #3bc0d4; color: #04252c; border-color: #3bc0d4; }
 .scan .btn:not(.primary) { background: #1e2e35; color: #e4eff2; border-color: #2a3d44; }
+.am-btns { display: grid; gap: 10px; margin-top: 4px; }
+.am-btn { display: grid; grid-template-columns: 26px 1fr; align-items: center; column-gap: 12px; text-align: left; padding: 14px 16px; color: var(--text); }
+.am-btn svg { grid-row: span 2; width: 24px; height: 24px; }
+.am-btn span { font-weight: 600; font-size: 16px; }
+.am-btn small { color: var(--muted); font-size: 13px; font-weight: 400; }

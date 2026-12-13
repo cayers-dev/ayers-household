@@ -27,7 +27,7 @@ const HOME_FOLDERS = {
    quotes:   { id: "1OCtcgdL5NHb4_31JH2uDz-NPrMXJmjMy", label: "Quote" },
    invoices: { id: "1Y71qvhCZgkkpEPdfggM7MwhUgy0HyU0o", label: "Invoice" },
    receipts: { id: "1Bgp9xczQhpWnexrN4bMZomaOh0pXCxFD", label: "Receipt" },
-   photos:   { id: "1vo8UluQ2W9ApFFQlcrIVKiwTzHKGpWKP", label: row => (row["Kind"] || "Progress") + " photo" },
+   photos:   { id: "1vo8UluQ2W9ApFFQlcrIVKiwTzHKGpWKP", label: row => row["Kind"] === "Document" ? "Document" : (row["Kind"] || "Progress") + " photo" },
    mlog:     { id: "1p0UlontDqONaG4BlWlj75oNua3Vl3HTL", label: "Maintenance" }
 };
 const HOME_UNITS = ["Days", "Weeks", "Months", "Years"];
@@ -62,13 +62,13 @@ function homeDef_() {
                { name: "Budget", type: "money", hint: "Accepting a quote sets this" },
                { name: "Notes", type: "longtext" }
             ] },
-         photos: { tab: "Project Photos", label: "Project Photos", id: "Photo ID", prefix: "PPH-", kind: "record", area: "projects",
+         photos: { tab: "Project Photos", label: "Project Photos & Documents", id: "Photo ID", prefix: "PPH-", kind: "record", area: "projects",
             title: r => (r["Kind"] || "Photo") + " · " + vehNiceDate_(homeIso_(r["Date"])),
             fields: [
                { name: "Project ID", label: "Project", type: "ref", ref: "projects", required: true },
-               { name: "Kind", type: "choice", options: ["Before", "Progress", "After"], required: true, default: "Progress" },
+               { name: "Kind", type: "choice", options: ["Before", "Progress", "After", "Document"], required: true, default: "Progress" },
                { name: "Date", type: "date", required: true },
-               { name: "File", label: "Photo", type: "file" },
+               { name: "File", label: "Photo or file", type: "file" },
                { name: "Notes", type: "text" }
             ] },
          quotes: { tab: "Quotes", label: "Quotes", id: "Quote ID", prefix: "QTE-", kind: "record", area: "projects",

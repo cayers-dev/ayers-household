@@ -302,6 +302,15 @@
     });
   }
 
+  // Pages (photos) → one PDF File.
+  async function toPdf(pages) {
+    const pdf = await window.HH_MOD.photosToPdf(pages);
+    const bin = atob(pdf.data), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const f = new File([bytes], "Scan.pdf", { type: "application/pdf" });
+    f._pages = pages.length;
+    return f;
+  }
   // "Scan" button in a picker: open the scanner, join the pages into one PDF (even a single page)
   // and hand it to the picker as if it had been picked.
   document.addEventListener("click", async e => {
@@ -313,16 +322,13 @@
     const pages = await open();
     if (!pages.length) return;
     try {
-      const pdf = await window.HH_MOD.photosToPdf(pages);
-      const bin = atob(pdf.data), bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const dt = new DataTransfer();
-      dt.items.add(new File([bytes], "Scan.pdf", { type: "application/pdf" }));
+      dt.items.add(await toPdf(pages));
       input.files = dt.files;
       input._pages = pages.length;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     } catch (err) { alert("The scan couldn't be saved: " + err.message); }
   });
 
-  window.HHScan = { open: open, _findCorners: findCorners, _warp: warp, _filter: filter };
+  window.HHScan = { open: open, toPdf: toPdf, _findCorners: findCorners, _warp: warp, _filter: filter };
 })();

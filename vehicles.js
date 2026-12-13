@@ -697,7 +697,7 @@
       section("Checklist (" + ck.filter(x => items.indexOf(x) !== -1).length + " of " + items.length + ")", checkHtml) +
       section("Other parties & witnesses", partyHtml, can("cparties", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="cparties" data-id="' + esc(id) + '">+ Add</button>' : "") +
       section("Money", moneyHtml, can("cmoney", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="cmoney" data-id="' + esc(id) + '">+ Add</button>' : "") +
-      section("Photos & documents", docHtml, can("cdocs", "add") && edit ? '<label class="link-btn vc-addphotos">+ Photos<input type="file" accept="image/*" multiple data-vh-photos="' + esc(id) + '" hidden></label> <button class="link-btn" data-vh="claim-add" data-table="cdocs" data-id="' + esc(id) + '">+ Document</button>' : "") +
+      section("Photos & documents", docHtml, can("cdocs", "add") && edit ? '<button class="link-btn vc-addphotos" data-vh="claim-media" data-id="' + esc(id) + '">+ Add</button>' : "") +
       section("Communication log", logHtml, can("clog", "add") && edit ? '<button class="link-btn" data-vh="claim-add" data-table="clog" data-id="' + esc(id) + '">+ Log</button>' : "") +
       section("Follow-up & notes", kv([["Next follow-up", day(c["Follow Up Date"]) + (c["Follow Up Done"] === true ? " (done)" : "")], ["Notes", c["Notes"]]]) || '<div class="card"><div class="empty">No follow-up set.</div></div>', editBtn("other")) +
       (can("claims", "delete", c) ? '<div class="danger-zone"><button class="btn danger" data-vh="claim-delete" data-id="' + esc(id) + '">Delete claim</button></div>' : "");
@@ -751,8 +751,10 @@
   // picked photos part-way through), then each becomes its own document. A failed step is
   // tried again; one photo that won't go doesn't stop the rest. Data reloads once at the end.
   let uploading = false;
-  async function claimPhotos(claimId, files) {
-    if (uploading) { toast("Photos are still uploading – wait for them to finish.", true); return; }
+  async function claimPhotos(claimId, files, type) {
+    type = type || "Damage photo";
+    const noun = files.every(f => /^image\//.test(f.type)) ? "photo" : "file";
+    if (uploading) { toast("Files are still uploading – wait for them to finish.", true); return; }
     uploading = true;
     const bar = document.createElement("div");
     bar.className = "vc-upload"; bar.setAttribute("role", "status");
@@ -773,17 +775,17 @@
     let added = 0, lastErr = "";
     try {
       for (let i = 0; i < files.length; i++) {
-        say("Getting photo " + (i + 1) + " of " + files.length + " ready…");
-        try { ready.push(await M.prepareFile(files[i])); } catch (err) { failed.push(files[i].name || "photo " + (i + 1)); lastErr = err.message; }
+        say("Getting " + noun + " " + (i + 1) + " of " + files.length + " ready…");
+        try { ready.push(await M.prepareFile(files[i])); } catch (err) { failed.push(files[i].name || noun + " " + (i + 1)); lastErr = err.message; }
       }
       for (let i = 0; i < ready.length; i++) {
-        say("Uploading photo " + (i + 1) + " of " + ready.length + " – keep the app open");
+        say("Uploading " + noun + " " + (i + 1) + " of " + ready.length + " – keep the app open");
         let docId = "";
         try {
-          docId = (await attempt(() => C.api("modAdd", { module: "vehicles", table: "cdocs", values: { "Claim ID": claimId, "Type": "Damage photo", "Date": M.isoDay(new Date()) } }))).id;
+          docId = (await attempt(() => C.api("modAdd", { module: "vehicles", table: "cdocs", values: { "Claim ID": claimId, "Type": type, "Date": M.isoDay(new Date()) } }))).id;
           await attempt(() => C.api("vehicles.upload", { module: "vehicles", table: "cdocs", id: docId, field: "File", file: ready[i] }));
           added++;
-        } catch (err) { failed.push(ready[i].name || "photo " + (i + 1)); lastErr = err.message; }
+        } catch (err) { failed.push(ready[i].name || noun + " " + (i + 1)); lastErr = err.message; }
       }
     } finally {
       say("Finishing up…");
@@ -793,9 +795,9 @@
       uploading = false;
       C.render();
     }
-    if (!failed.length) toast(plural(added, "photo") + " added");
-    else toast(added + " of " + files.length + " photos added. " + plural(failed.length, "photo") + " didn't upload" + (lastErr ? " (" + lastErr + ")" : "") +
-      ". Tap “+ Photos” to add " + (failed.length === 1 ? "it" : "them") + " again" + (ready.length > added ? "; a tile that says “No file yet” can take its photo too." : "."), true);
+    if (!failed.length) toast(plural(added, noun) + " added");
+    else toast(added + " of " + files.length + " " + noun + "s added. " + plural(failed.length, noun) + " didn't upload" + (lastErr ? " (" + lastErr + ")" : "") +
+      ". Tap “+ Add” to add " + (failed.length === 1 ? "it" : "them") + " again" + (ready.length > added ? "; a tile that says “No file yet” can take its file too." : "."), true);
   }
   C.registerModule("vehicles", view, () => { vh.data = null; vh.loading = false; M.clearDeleted("vehicles"); });
 
@@ -812,6 +814,12 @@
       case "retry": vh.error = ""; C.render(); break;
       case "new-claim": { const vid = d.id || (rows("vehicles").filter(x => !sold(x))[0] || {})["Vehicle ID"] || ""; claimForm("", "", { "Vehicle ID": vid, "Accident Date": M.isoDay(new Date()), "Status": "Accident" }); break; }
       case "claim-edit": claimForm(d.id, d.part); break;
+      case "claim-media": {
+        const types = rows("lists").filter(l => l["List"] === "Claim Document Type" && l["Active"] !== false).map(l => l["Value"]);
+        M.addMedia({ title: "Add to this claim", kindLabel: "Type", kinds: types, kind: types.indexOf("Damage photo") !== -1 ? "Damage photo" : types[0] })
+          .then(r => { if (r) claimPhotos(d.id, r.files, r.kind); });
+        break;
+      }
       case "claim-add": {
         const now = new Date(), stamp = M.isoDay(now) + "T" + String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
         const pre = { cparties: {}, cmoney: { "Date": M.isoDay(now) }, cdocs: { "Date": M.isoDay(now) }, clog: { "When": stamp } }[d.table] || {};

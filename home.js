@@ -238,18 +238,18 @@
     const rHtml = '<div class="card list">' + (rcs.map(r => '<div class="list-item" role="button" tabindex="0" data-hm="edit-receipt" data-id="' + esc(r["Receipt ID"]) + '"><span class="thumb">' + IC.invoice + '</span><div class="body">' +
       '<div class="title">' + esc(r["Store"] + " · " + day(r["Date"])) + '</div><div class="sub">' + esc(rows("rlines").filter(l => l["Receipt ID"] === r["Receipt ID"] && l["Kind"] === "Item").map(l => l["Item"]).join(", ")) + '</div></div>' +
       '<div class="vh-cost">' + esc(M.money(r["Total"])) + '</div></div>').join("") || '<div class="empty">No DIY receipts yet.</div>') + '</div>';
-    const photos = rows("photos").filter(x => x["Project ID"] === id).sort((a, b) => ({ Before: 0, Progress: 1, After: 2 }[a["Kind"]] - { Before: 0, Progress: 1, After: 2 }[b["Kind"]]) || String(a["Date"]).localeCompare(String(b["Date"])));
+    const photos = rows("photos").filter(x => x["Project ID"] === id).sort((a, b) => ((HM_KIND_ORDER[a["Kind"]] ?? 1) - (HM_KIND_ORDER[b["Kind"]] ?? 1)) || String(a["Date"]).localeCompare(String(b["Date"])));
     const pHtml = photos.length ? '<div class="vc-docs">' + photos.map(x => '<div class="vc-doc">' + (x["File"] ? M.fileHtml(ctx, x["File"], "vc-doc-img") : '<div class="vc-doc-img vc-nofile">' + IC.box + '</div>') +
       '<div class="vc-doc-cap" role="button" tabindex="0" data-mod-edit="photos" data-id="' + esc(x["Photo ID"]) + '"><b>' + esc(x["Kind"]) + '</b><span>' + esc([day(x["Date"]), x["Notes"]].filter(Boolean).join(" · ")) + '</span></div></div>').join("") + '</div>'
-      : '<div class="card"><div class="empty">No photos yet.</div></div>';
+      : '<div class="card"><div class="empty">No photos or documents yet.</div></div>';
     const reps = rows("invRepairs").filter(r => r.projectId === id);
-    const photoAdd = can("photos", "add") && edit ? ['Before', 'Progress', 'After'].map(k => '<label class="link-btn vc-addphotos">+ ' + k + '<input type="file" accept="image/*" multiple data-hm-photos="' + esc(id) + '" data-kind="' + k + '" hidden></label>').join(" ") : "";
+    const photoAdd = can("photos", "add") && edit ? '<button class="link-btn vc-addphotos" data-hm="add-media" data-id="' + esc(id) + '">+ Add</button>' : "";
     const html = head + money +
       kv([["Contractor", c ? c["Name"] + (c["Trade"] ? " · " + c["Trade"] : "") : ""], ["Phone", c && c["Phone"] ? M.phoneLink(c["Phone"]) : "", true], ["What", p["Description"]]]) +
       section("Quotes", qHtml, can("quotes", "add") && edit ? '<button class="link-btn" data-hm="add" data-table="quotes" data-id="' + esc(id) + '">+ Add</button>' : "") +
       section("Invoices & payments", iHtml, can("invoices", "add") && edit ? '<button class="link-btn" data-hm="add" data-table="invoices" data-id="' + esc(id) + '">+ Add</button>' : "") +
       section("DIY receipts", rHtml, can("receipts", "add") ? '<button class="link-btn" data-hm="new-receipt" data-id="' + esc(id) + '">+ Add</button>' : "") +
-      section("Photos", pHtml, photoAdd) +
+      section("Photos & documents", pHtml, photoAdd) +
       (reps.length ? section("Inventory repairs", '<div class="card list">' + reps.map(r => '<a class="list-item" href="#/inventory/item/' + encodeURIComponent(r.itemId) + '"><span class="thumb">' + IC.box + '</span><div class="body"><div class="title">' + esc(r.item + " · " + (r.type || "Repair")) + '</div><div class="sub">' + esc([day(r.date), r.cost !== "" && r.cost !== undefined ? M.money(r.cost) : ""].filter(Boolean).join(" · ")) + '</div></div></a>').join("") + '</div>') : "") +
       (p["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(p["Notes"]) + '</div></div>') : "");
     return { title: p["Name"], back: true, html: html };
@@ -454,6 +454,10 @@
       case "retry": hm.error = ""; C.render(); break;
       case "done": doneSheet(d.id); break;
       case "all-log": hm.allLog[d.id] = true; C.render(); break;
+      case "add-media":
+        M.addMedia({ title: "Add to this project", kindLabel: "What is it?", kinds: ["Before", "Progress", "After", "Document"], kind: "Progress" })
+          .then(r => { if (r) projectMedia(d.id, r.kind, r.files); });
+        break;
       case "new-receipt": receiptForm("", d.id ? { "Project ID": d.id } : {}); break;
       case "edit-receipt": receiptForm(d.id); break;
       case "add": {
@@ -480,27 +484,29 @@
     if (t.dataset.hmStatus) {
       try { await ctx.save("modUpdate", { table: "projects", id: t.dataset.hmStatus, values: { "Status": t.value } }, "Status: " + t.value); } catch (err) { toast(err.message, true); C.render(); }
     }
-    if (t.dataset.hmPhotos && t.files && t.files.length) {
-      const files = Array.from(t.files), pid = t.dataset.hmPhotos, kind = t.dataset.kind || "Progress";
+    if (t.dataset.hmPhotos && t.files && t.files.length) { const files = Array.from(t.files); t.value = ""; projectMedia(t.dataset.hmPhotos, t.dataset.kind || "Progress", files); }
+  });
+  // Project photos & documents: each file is its own entry of the chosen kind.
+  async function projectMedia(pid, kind, files) {
+      const noun = files.every(f => /^image\//.test(f.type)) ? "photo" : "file";
       const bar = document.createElement("div");
       bar.className = "vc-upload"; bar.setAttribute("role", "status");
       document.body.appendChild(bar);
       const ready = [];
       let added = 0, failed = 0;
-      for (let i = 0; i < files.length; i++) { bar.textContent = "Getting photo " + (i + 1) + " of " + files.length + " ready…"; try { ready.push(await M.prepareFile(files[i])); } catch (err) { failed++; } }
+      for (let i = 0; i < files.length; i++) { bar.textContent = "Getting " + noun + " " + (i + 1) + " of " + files.length + " ready…"; try { ready.push(await M.prepareFile(files[i])); } catch (err) { failed++; } }
       for (let i = 0; i < ready.length; i++) {
-        bar.textContent = "Uploading photo " + (i + 1) + " of " + ready.length + " – keep the app open";
+        bar.textContent = "Uploading " + noun + " " + (i + 1) + " of " + ready.length + " – keep the app open";
         try {
           const r = await C.api("modAdd", { module: "home", table: "photos", values: { "Project ID": pid, "Kind": kind, "Date": M.isoDay(new Date()) } });
           await C.api("home.upload", { module: "home", table: "photos", id: r.id, field: "File", file: ready[i] });
           added++;
         } catch (err) { failed++; }
       }
-      t.value = "";
       try { await load(); } catch (x) { /* shown on the next screen */ }
       bar.remove();
       C.render();
-      toast(failed ? added + " of " + files.length + " photos added; " + plural(failed, "photo") + " didn't upload — add " + (failed === 1 ? "it" : "them") + " again." : plural(added, "photo") + " added", !!failed);
-    }
-  });
+      toast(failed ? added + " of " + files.length + " " + noun + "s added; " + plural(failed, noun) + " didn't upload — add " + (failed === 1 ? "it" : "them") + " again." : plural(added, noun) + " added", !!failed);
+  }
+  const HM_KIND_ORDER = { Before: 0, Progress: 1, After: 2, Document: 3 };
 })();
