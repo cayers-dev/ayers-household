@@ -437,11 +437,19 @@
       return r;
     } finally { C.busy(false); }
   }
-  // A picker: "Add photo or file" (several at once is fine), then "+ Add page" for more (camera: one photo per tap).
+  // A picker with three ways in:
+  //   Take photo – the camera, always one image (taking another replaces it)
+  //   Scan       – the page scanner, always one PDF (one page or several)
+  //   Choose file – a photo or PDF already on the phone (several photos = one PDF, as before)
   const SCAN_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>';
+  const CAM_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  const FILE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>';
   function filePicker(key, label, extra) {
-    return '<div class="file-actions file-pick" data-file-key="' + esc(key) + '"><label class="btn file-btn"><input type="file" accept="image/*,application/pdf" multiple data-file-input="' + esc(key) + '"> <span class="file-btn-l">' + esc(label) + '</span></label>' +
+    return '<div class="file-actions file-pick" data-file-key="' + esc(key) + '"' + (label ? ' aria-label="' + esc(label) + '"' : "") + '>' +
+      '<label class="btn file-btn">' + CAM_ICON + ' Take photo<input type="file" accept="image/*" capture="environment" data-file-photo="' + esc(key) + '"></label>' +
       '<button type="button" class="btn file-scan" data-file-scan>' + SCAN_ICON + ' Scan</button>' +
+      '<label class="btn file-btn">' + FILE_ICON + ' <span class="file-btn-l">Choose file</span><input type="file" accept="image/*,application/pdf" multiple data-file-input="' + esc(key) + '"></label>' +
+      '<input type="file" hidden data-file-scanned="' + esc(key) + '">' +
       (extra || "") + '<span class="file-picked"></span><button type="button" class="link-btn file-reset" hidden>Clear</button></div>';
   }
   function pickedFiles(form) {
@@ -451,18 +459,26 @@
     $$(".file-pick", form).forEach(p => {
       const show = () => {
         const n = (p._files || []).length, s = p.querySelector(".file-picked"), l = p.querySelector(".file-btn-l");
-        s.textContent = !n ? "" : n === 1 ? p._files[0].name + " (saved with the form)" : n + " pages – saved as one PDF";
+        const pages = p._kind === "scan" && n ? (p._files[0]._pages || 1) : 0;
+        s.textContent = !n ? "" : p._kind === "photo" ? "Photo taken (saved with the form)" :
+          p._kind === "scan" ? "Scan · " + pages + (pages === 1 ? " page" : " pages") + " – PDF (saved with the form)" :
+          n === 1 ? p._files[0].name + " (saved with the form)" : n + " pages – saved as one PDF";
         p.querySelector(".file-reset").hidden = !n;
-        if (n) l.textContent = "+ Add page";
+        l.textContent = n && p._kind === "choose" ? "+ Add page" : "Choose file";
       };
       p.addEventListener("change", e => {
         const i = e.target;
         if (!i.matches("input[type=file]") || !i.files || !i.files.length) return;
-        p._files = (p._files || []).concat(Array.from(i.files));
+        const kind = i.hasAttribute("data-file-photo") ? "photo" : i.hasAttribute("data-file-scanned") ? "scan" : "choose";
+        const picked = Array.from(i.files);
+        if (kind === "scan") picked.forEach(f => { f._pages = i._pages || 1; });
+        // Take photo and Scan replace what was there; Choose file adds pages to earlier chosen files.
+        p._files = kind === "choose" && p._kind === "choose" ? (p._files || []).concat(picked) : picked;
+        p._kind = kind;
         i.value = "";
         show();
       });
-      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; show(); p.querySelector(".file-btn-l").textContent = "Add photo or file"; });
+      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; show(); });
     });
     $$("[data-file-clear]", form).forEach(b => b.addEventListener("click", async () => {
       if (!rec) return;

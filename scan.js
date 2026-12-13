@@ -302,20 +302,26 @@
     });
   }
 
-  // "Scan" button in a picker: open the scanner, then hand the pages to the picker's file input
-  // as if they'd been picked (several pages = one PDF, as with photos).
+  // "Scan" button in a picker: open the scanner, join the pages into one PDF (even a single page)
+  // and hand it to the picker as if it had been picked.
   document.addEventListener("click", async e => {
     const b = e.target.closest("[data-file-scan]");
     if (!b) return;
     e.preventDefault();
-    const pick = b.closest(".file-pick"), input = pick && pick.querySelector("input[type=file][data-file-input]");
+    const pick = b.closest(".file-pick"), input = pick && pick.querySelector("input[type=file][data-file-scanned]");
     if (!input) return;
-    const files = await open();
-    if (!files.length) return;
-    const dt = new DataTransfer();
-    files.forEach(f => dt.items.add(f));
-    input.files = dt.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const pages = await open();
+    if (!pages.length) return;
+    try {
+      const pdf = await window.HH_MOD.photosToPdf(pages);
+      const bin = atob(pdf.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], "Scan.pdf", { type: "application/pdf" }));
+      input.files = dt.files;
+      input._pages = pages.length;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (err) { alert("The scan couldn't be saved: " + err.message); }
   });
 
   window.HHScan = { open: open, _findCorners: findCorners, _warp: warp, _filter: filter };
