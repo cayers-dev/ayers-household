@@ -195,10 +195,15 @@ function vehiclesDef_() {
             fields: [
                { name: "Vehicle ID", label: "Vehicle", type: "ref", ref: "vehicles", required: true },
                { name: "Expires", type: "date", required: true },
-               { name: "Fee", type: "money" },
+               { name: "Fee", label: "Total fee", type: "money", hint: "The full amount paid for the registration" },
+               { name: "Taxable Fee", label: "Taxable amount", type: "money", hint: "The taxable line of the total fee (in California, the Vehicle License Fee / VLF)" },
                { name: "Paid Date", type: "date" },
                { name: "Card", label: "Registration card", type: "file" },
-               { name: "Notes", type: "text" }
+               { name: "Notes", type: "text" },
+               { name: "Renewal Task", label: "Create a renewal task", type: "bool", hint: "Adds a task to renew this registration before it expires" },
+               { name: "Task Date", label: "Task date", type: "date", hint: "Starts 45 days before the expiration date; change it if you like" },
+               { name: "Task For", label: "Task for", type: "user", hint: "Blank = household task (anyone can do it)" },
+               { name: "Task Done", label: "Renewal task done", type: "bool", readOnly: true }
             ] },
          claims: { tab: "Claims", label: "Accident Claims", id: "Claim ID", prefix: "CLM-", kind: "record", area: "claims",
             title: (r, def) => vehVehicleName_(def, r["Vehicle ID"]) + " · " + vehNiceDate_(vehIso_(r["Accident Date"])),
@@ -467,6 +472,13 @@ function vehBeforeSave_(tableKey, values, before, user, req) {
       if (f && f["Kind"] !== "Value") values["Value"] = "";
    }
    if (tableKey === "lines" || tableKey === "intervals") vehCheckAction_(def, merged);
+   if (tableKey === "registrations") {
+      const fee = Number(merged["Fee"]), tax = Number(merged["Taxable Fee"]);
+      if (merged["Taxable Fee"] !== "" && merged["Taxable Fee"] != null && tax < 0) throw coreError_("INVALID", "The taxable amount can't be below zero.");
+      if (merged["Fee"] !== "" && merged["Fee"] != null && merged["Taxable Fee"] !== "" && merged["Taxable Fee"] != null && tax > fee) throw coreError_("INVALID", "The taxable amount is more than the total fee.");
+      // Renewal task on with no date: 45 days before the expiration date.
+      if (merged["Renewal Task"] === true && !merged["Task Date"] && merged["Expires"]) values["Task Date"] = coreDate_(vehAddDays_(vehIso_(merged["Expires"]), -VEH_REG_TASK_DAYS));
+   }
    if (tableKey === "claims") {
       const v = vehFind_(def, "vehicles", merged["Vehicle ID"]);
       if (!before && !merged["Driver"] && v && v["Primary Driver"]) values["Driver"] = v["Primary Driver"];
@@ -503,12 +515,24 @@ function vehAfterSave_(tableKey, id, values, before, user) {
       vehClaimTask_(def, c, user);
    }
    if (tableKey === "clog") { modForget_(def, "clog"); vehClaimLogTask_(def, modRows_(def, "clog").find(x => x["Log ID"] === id), user); }
+   if (tableKey === "registrations") {
+      modForget_(def, "registrations");
+      const r = modRows_(def, "registrations").find(x => x["Registration ID"] === id);
+      vehRegTask_(def, r, user);
+      // A new registration is the renewal: the older ones' renewal tasks are done.
+      if (!before && r) modRows_(def, "registrations").filter(x => x["Vehicle ID"] === r["Vehicle ID"] && x["Registration ID"] !== id &&
+            vehIso_(x["Expires"]) < vehIso_(r["Expires"]) && x["Renewal Task"] === true && x["Task Done"] !== true).forEach(x => {
+         modChange_(def, "registrations", x, { "Task Done": true }, user, "Renewal task done (renewed by " + id + ")");
+         vehRegTask_(def, Object.assign({}, x, { "Task Done": true }), user);
+      });
+   }
 }
 function vehAfterDelete_(tableKey, row, user) {
    const def = vehiclesDef_();
    if (tableKey === "lines") vehRetotal_(def, row["Visit ID"]);
    if (tableKey === "claims") vehClaimTask_(def, Object.assign({}, row, { "Deleted": true }), user);
    if (tableKey === "clog") vehClaimLogTask_(def, Object.assign({}, row, { "Deleted": true }), user);
+   if (tableKey === "registrations") vehRegTask_(def, Object.assign({}, row, { "Deleted": true }), user);
 }
 // An action must belong to the line's category.
 function vehCheckAction_(def, r) {
@@ -744,11 +768,12 @@ function vehFollowUpTask_(def, line, visit, user) {
 // Called by Tasks when a follow-up task is ticked done (or reopened).
 function vehFollowUpDone_(lineId, done, user) {
    const def = vehiclesDef_();
-   const m = /^(claim|clog):(.+)$/.exec(String(lineId));
+   const m = /^(claim|clog|reg):(.+)$/.exec(String(lineId));
    if (m) {
-      const table = m[1] === "claim" ? "claims" : "clog";
+      const table = { claim: "claims", clog: "clog", reg: "registrations" }[m[1]];
+      const field = m[1] === "reg" ? "Task Done" : "Follow Up Done";
       const r = modRows_(def, table).find(x => x[def.tables[table].id] === m[2]);
-      if (r && (r["Follow Up Done"] === true) !== !!done) modChange_(def, table, r, { "Follow Up Done": !!done }, user, done ? "Follow-up done" : "Follow-up reopened");
+      if (r && (r[field] === true) !== !!done) modChange_(def, table, r, { [field]: !!done }, user, m[1] === "reg" ? (done ? "Renewal task done" : "Renewal task reopened") : done ? "Follow-up done" : "Follow-up reopened");
       return;
    }
    const row = modRows_(def, "lines").find(l => l["Line ID"] === lineId);
@@ -775,6 +800,24 @@ function vehClaimNote_(def, claimId, text, user) {
    modForget_(def, "clog");
 }
 const vehClaimChecked_ = (c, item) => String(c["Checklist"] || "").split("|").map(x => x.trim()).indexOf(item) !== -1;
+// Registration renewal task (vehicles:reg:<id>): on while "Create a renewal task" is ticked.
+const VEH_REG_TASK_DAYS = 45;
+function vehAddDays_(iso, n) {
+   const p = String(iso).split("-").map(Number), d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+   return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
+}
+function vehRegTask_(def, r, user) {
+   if (typeof tasksUpsertAuto_ !== "function" || !r) return;
+   const key = "vehicles:reg:" + r["Registration ID"];
+   try {
+      if (r["Renewal Task"] !== true || !r["Task Date"] || r["Deleted"]) { tasksUpsertAuto_(key, null, user); return; }
+      tasksUpsertAuto_(key, {
+         "Title": "Renew registration · " + vehVehicleName_(def, r["Vehicle ID"]).replace(/\s*\(.*\)$/, ""),
+         "Notes": "Registration " + r["Registration ID"] + " expires " + vehNiceDate_(vehIso_(r["Expires"])) + ".",
+         "Assigned To": r["Task For"] || "", "Due Date": vehIso_(r["Task Date"]), "Category": "Vehicles", "Source": "Vehicles " + r["Registration ID"], "Done": r["Task Done"] === true
+      }, user);
+   } catch (e) { console.warn("Registration task not updated: " + e); }
+}
 function vehClaimOwner_(def, c) { const v = vehFind_(def, "vehicles", c["Vehicle ID"]) || {}; return c["Driver"] || v["Primary Driver"] || ""; }
 function vehClaimTask_(def, c, user) {
    if (typeof tasksUpsertAuto_ !== "function" || !c) return;

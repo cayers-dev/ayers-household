@@ -96,7 +96,25 @@
     singular: t => ({ parts: "part", vehicles: "vehicle", places: "place", features: "feature", actions: "action", plates: "license plate", odometer: "odometer reading",
       intervals: "interval", registrations: "registration", cards: "insurance card", policies: "policy", lists: "list value",
       claims: "claim", cparties: "person", cmoney: "money entry", clog: "log entry", cdocs: "document" }[t] || "entry"),
-    onFormReady: (t, form) => {
+    hideField: (t, name, values, row) => t === "registrations" && name === "Task Done" && !(row && row["Renewal Task"] === true),
+    onFormReady: (t, form, row) => {
+      if (t === "registrations") {
+        const fieldOf = n => { const el = form.querySelector('[name="' + n + '"]'); return el && el.closest(".field"); };
+        const body = form.querySelector(".sheet-body");
+        if (row && body) body.insertAdjacentHTML("afterbegin", '<p class="hint vh-reghint">Renewed? Use + Add on the vehicle for the new registration, so this one and its card image stay in the history.</p>');
+        const box = fieldOf("Renewal Task");
+        if (box) box.insertAdjacentHTML("beforebegin", '<div class="vh-formhead">Renewal task</div>');
+        const exp = form.querySelector('[name="Expires"]'), td = form.querySelector('[name="Task Date"]'), on = form.querySelector('[name="Renewal Task"]');
+        // Task date follows the expiration date (45 days before) until it's changed by hand.
+        const back45 = iso => { const p = String(iso).split("-").map(Number); return M.isoDay(new Date(p[0], p[1] - 1, p[2] - 45)); };
+        let touched = !!(row && row["Task Date"]);
+        if (td) td.addEventListener("input", () => { touched = true; });
+        const follow = () => { if (exp && td && exp.value && !touched) td.value = back45(exp.value); };
+        if (exp) exp.addEventListener("change", follow);
+        if (exp) exp.addEventListener("input", follow);
+        const sync = () => { const yes = !!(on && on.checked); ["Task Date", "Task For"].forEach(n => { const f = fieldOf(n); if (f) f.hidden = !yes; }); if (yes) follow(); if (td) td.required = yes; };
+        form.addEventListener("change", sync); sync();
+      }
       if (t === "cmoney") {
         const sync = () => { const k = (form.querySelector('[name="Kind"]') || {}).value, f = form.querySelector('[name="Reimbursable"]'); const w = f && f.closest(".field"); if (w) w.hidden = k !== "Cost"; };
         form.addEventListener("change", sync); sync();
@@ -466,7 +484,8 @@
     const allRegs = rows("registrations").filter(r => r["Vehicle ID"] === vid).sort((a, b) => String(b["Expires"]).localeCompare(String(a["Expires"])));
     const regs = vh.pastRegs ? allRegs : allRegs.slice(0, 1);
     const regRow = r => '<div class="list-item" role="button" tabindex="0" data-mod-edit="registrations" data-id="' + esc(r["Registration ID"]) + '">' + (r["Card"] ? M.fileHtml(ctx, r["Card"], "thumb") : '<span class="thumb">' + IC.flag + '</span>') +
-      '<div class="body"><div class="title">Expires ' + esc(day(r["Expires"])) + '</div><div class="sub">' + esc([r["Fee"] !== "" ? M.money(r["Fee"]) : "", r["Paid Date"] ? "Paid " + day(r["Paid Date"]) : ""].filter(Boolean).join(" · ")) + '</div></div>' +
+      '<div class="body"><div class="title">Expires ' + esc(day(r["Expires"])) + '</div><div class="sub">' + esc([r["Fee"] !== "" && r["Fee"] != null ? M.money(r["Fee"]) + " total" : "", r["Taxable Fee"] !== "" && r["Taxable Fee"] != null ? M.money(r["Taxable Fee"]) + " taxable" : "", r["Paid Date"] ? "Paid " + day(r["Paid Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+      (r["Renewal Task"] === true && r["Task Date"] ? '<div class="sub">Renewal task ' + esc(day(r["Task Date"])) + (r["Task Done"] === true ? " · done" : "") + '</div>' : "") + '</div>' +
       (r["Expires"] < today ? '<span class="pill vh-over">Expired</span>' : "") + '</div>';
     return section("Insurance cards", '<div class="card list">' + (cards.map(cardRow).join("") || '<div class="empty">No insurance cards yet.</div>') + '</div>',
         can("policies", "add") ? '<button class="link-btn" data-vh="add-policy" data-id="' + esc(vid) + '">+ Policy</button>' : "") +
@@ -814,7 +833,7 @@
       case "add-plate": M.recordForm(ctx, "plates", "", { prefill: { "Vehicle ID": d.id, "Start Date": today() }, hide: ["Vehicle ID"] }); break;
       case "add-odo": M.recordForm(ctx, "odometer", "", { prefill: { "Vehicle ID": d.id, "Date": today() }, hide: ["Vehicle ID"], title: "Log odometer" }); break;
       case "add-interval": M.recordForm(ctx, "intervals", "", { prefill: { "Vehicle ID": d.id }, hide: ["Vehicle ID"] }); break;
-      case "add-reg": M.recordForm(ctx, "registrations", "", { prefill: { "Vehicle ID": d.id }, hide: ["Vehicle ID"] }); break;
+      case "add-reg": M.recordForm(ctx, "registrations", "", { prefill: { "Vehicle ID": d.id, "Renewal Task": true, "Task For": (C.state.me || {}).id || "" }, hide: ["Vehicle ID"] }); break;
       case "add-visit": visitForm("", { "Vehicle ID": d.id }); break;
       case "edit-visit": visitForm(d.id); break;
       case "done": {
