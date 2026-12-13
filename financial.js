@@ -380,13 +380,11 @@
       done && e["Paid Date"] ? K.verb + " " + day(e["Paid Date"]) : "", skipped ? "Skipped" : "",
       unpaid(e) && it && it["Autopay"] === true ? (table === "deposits" ? "Automatic" : "Autopay") : "",
       e["Confirmation"] ? "Conf. " + e["Confirmation"] : "", e["Hockey Expense ID"] ? "On Travel Hockey" : ""].filter(Boolean).join(" · ");
-    const hockey = opts.hockey && done && !e["Hockey Expense ID"] && D().hockey && table === "entries"
-      ? '<button class="link-btn fin-hk" data-fin="hockey" data-id="' + esc(e["Entry ID"]) + '">→ Hockey</button>' : "";
     return '<div class="list-item fin-entry' + (done ? " done" : "") + (skipped ? " skipped" : "") + (late ? " late" : "") + '">' +
       (editable && !skipped ? '<button class="sh-check' + (done ? " on" : "") + '" data-fin="mark" data-table="' + table + '" data-id="' + esc(e["Entry ID"]) + '" data-to="' + (done ? "unpaid" : "paid") + '" aria-pressed="' + done + '" aria-label="' + esc((done ? K.undo + ": " : "Mark " + K.paid.toLowerCase() + ": ") + (it ? it["Name"] : "") + " " + day(e["Due Date"])) + '">' + (done ? IC.check : "") + '</button>'
         : '<span class="sh-check off' + (done ? " on" : "") + '" aria-hidden="true">' + (done ? IC.check : "") + '</span>') +
       '<div class="body" role="button" tabindex="0" data-mod-edit="' + table + '" data-id="' + esc(e["Entry ID"]) + '"><div class="title">' + esc(name) + (e["Statement"] ? ' <span class="fin-fileicon" title="Statement attached">' + IC.file + '</span>' : "") + '</div>' +
-        (sub ? '<div class="sub">' + esc(sub) + '</div>' : "") + '</div>' + hockey +
+        (sub ? '<div class="sub">' + esc(sub) + '</div>' : "") + '</div>' +
       (late ? '<span class="pill vh-over">Overdue</span>' : isToday ? '<span class="pill vh-soon">Today</span>' : "") +
       '<div class="vh-cost">' + esc(money(e["Amount"])) + '</div></div>';
   }
@@ -606,7 +604,7 @@
     const table = K.entries;
     const html = hero + details +
       section("Upcoming", '<div class="card list">' + (open.map(e => entryRow(table, e)).join("") || '<div class="empty">Nothing upcoming.</div>') + '</div>') +
-      section("History", '<div class="card list">' + (shown.map(e => entryRow(table, e, { hockey: true })).join("") || '<div class="empty">Nothing ' + K.paid.toLowerCase() + ' yet.</div>') + '</div>' +
+      section("History", '<div class="card list">' + (shown.map(e => entryRow(table, e)).join("") || '<div class="empty">Nothing ' + K.paid.toLowerCase() + ' yet.</div>') + '</div>' +
         (past.length > shown.length ? '<button class="link-btn" data-fin="all-history" data-id="' + esc(id) + '">Show all ' + past.length + '</button>' : ""));
     return { title: it["Name"], back: true, html: html };
   }
@@ -1095,28 +1093,6 @@
     });
   }
 
-  // Send a paid bill to the Travel Hockey expenses.
-  function hockeyForm(entryId) {
-    const e = rows("entries").find(x => x["Entry ID"] === entryId), H = D().hockey;
-    if (!e || !H) return;
-    const it = byId("bills", e["Bill ID"]) || {};
-    const d = e["Paid Date"] || e["Due Date"];
-    // Editors and admins of Travel Hockey expenses can add a category here.
-    const addHc = M.addNew(ctx, { list: "Expense Category", mod: "hockey", area: "expenses" });
-    const seasons = H.seasons.slice().sort((a, b) => ((b.start <= d && d <= b.end) - (a.start <= d && d <= a.end)) || String(b.start).localeCompare(String(a.start)));
-    const body = '<p class="confirm-msg">' + esc(it["Name"] + " · " + money(e["Amount"]) + " · " + day(d)) + '</p>' +
-      '<div class="field"><label for="fh_season">Season <span class="req">*</span></label><select id="fh_season" name="seasonId" required>' + seasons.map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>').join("") + '</select></div>' +
-      '<div class="field"><label for="fh_cat">Category <span class="req">*</span></label><select id="fh_cat" name="category" required' + addHc.attrs + '><option value="">Choose…</option>' + H.categories.map(c => '<option>' + esc(c) + '</option>').join("") + addHc.opt + '</select></div>' +
-      '<div class="field"><label for="fh_item">Item</label><input type="text" id="fh_item" name="item" value="' + esc(it["Name"] || "") + '"></div>' +
-      '<div class="field"><label class="check"><input type="checkbox" name="nonBillable"> Non-billable (not part of what the player earns back)</label></div>' +
-      '<div class="field"><label for="fh_notes">Notes</label><input type="text" id="fh_notes" name="notes"></div>';
-    C.openSheet({
-      title: "Add to Travel Hockey expenses", body: body, submitLabel: "Add",
-      onSubmit: async v => !!(await ctx.save("financial.toHockey", { id: entryId, seasonId: v.seasonId, category: v.category, item: v.item, nonBillable: v.nonBillable === true, notes: v.notes },
-        r => "Added to Travel Hockey (" + r.hockeyId + ")"))
-    });
-  }
-
   // Month grid for a year.
   // Reports show whole dollars, always rounded up ($21.01 → $22); totals add up the rounded amounts so
   // the grid adds up across and down.
@@ -1332,7 +1308,6 @@
       case "add-loanpay": M.recordForm(ctx, "loanpays", "", { prefill: { "Loan ID": d.id, "Date": today() }, hide: ["Loan ID"], title: "Extra payment / adjustment" }); break;
       case "add-option": optionForm(d.id, ""); break;
       case "edit-option": { const o = byId("options", d.id); if (o) optionForm(o["Plan ID"], d.id); break; }
-      case "hockey": hockeyForm(d.id); break;
       case "year": fin.reportYear = +d.y; C.render(); break;
       case "row": fin.openRows[d.key] = !fin.openRows[d.key]; C.render(); break;
       case "default-days":
