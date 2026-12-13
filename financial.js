@@ -14,6 +14,7 @@
     buSort: (() => { try { return localStorage.getItem("hh_fin_busort") || "name"; } catch (e) { return "name"; } })(),
     paidDays: (() => { try { return Number(localStorage.getItem("hh_fin_paiddays")) || 30; } catch (e) { return 30; } })(),
     paidFrom: (() => { try { return localStorage.getItem("hh_fin_paidfrom") || ""; } catch (e) { return ""; } })(),
+    paidSort: (() => { try { return localStorage.getItem("hh_fin_paidsort") || "paid-new"; } catch (e) { return "paid-new"; } })(),
     balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
@@ -811,6 +812,8 @@
 
   // Paid bills from the last N days, each with its amount ready to change to what was really paid.
   const PAID_DAYS = [7, 14, 30, 60, 90];
+  const PAID_SORTS = [["paid-new", "Paid date (newest)"], ["paid-old", "Paid date (oldest)"], ["due-new", "Due date (newest)"], ["name", "Bill name (A–Z)"],
+    ["amt-high", "Amount (high to low)"], ["amt-low", "Amount (low to high)"], ["acct", "Paid from"]];
   function viewPaidAmounts() {
     const today = D().today || M.isoDay(new Date());
     const days = PAID_DAYS.indexOf(Number(fin.paidDays)) !== -1 ? Number(fin.paidDays) : 30;
@@ -822,8 +825,19 @@
     const inRange = rows("entries").filter(e => e["Status"] === "Paid" && paidOn(e) >= from && paidOn(e) <= today);
     const pf = fin.paidFrom || "";
     const pick = e => { const a = acctOf(e); return !pf || (pf === "none" ? !a : pf.indexOf("i:") === 0 ? instOf(a) === pf.slice(2) : a === pf.slice(2)); };
-    const list = inRange.filter(pick)
-      .sort((a, b) => paidOn(b).localeCompare(paidOn(a)) || String((byId("bills", a["Bill ID"]) || {})["Name"]).localeCompare(String((byId("bills", b["Bill ID"]) || {})["Name"])));
+    const bname = e => String((byId("bills", e["Bill ID"]) || {})["Name"] || "");
+    const sortKey = PAID_SORTS.some(o => o[0] === fin.paidSort) ? fin.paidSort : "paid-new";
+    const byName = (a, b) => bname(a).localeCompare(bname(b), undefined, { numeric: true, sensitivity: "base" });
+    const amtOf = e => Number(e["Amount"]) || 0, acctLabel = e => { const a = acctOf(e); return a ? ((byId("accounts", a) || {})["Nickname"] || a) : "~"; };
+    const list = inRange.filter(pick).sort({
+      "paid-new": (a, b) => paidOn(b).localeCompare(paidOn(a)) || byName(a, b),
+      "paid-old": (a, b) => paidOn(a).localeCompare(paidOn(b)) || byName(a, b),
+      "due-new": (a, b) => String(b["Due Date"]).slice(0, 10).localeCompare(String(a["Due Date"]).slice(0, 10)) || byName(a, b),
+      "name": (a, b) => byName(a, b) || paidOn(b).localeCompare(paidOn(a)),
+      "amt-high": (a, b) => (amtOf(b) - amtOf(a)) || byName(a, b),
+      "amt-low": (a, b) => (amtOf(a) - amtOf(b)) || byName(a, b),
+      "acct": (a, b) => acctLabel(a).localeCompare(acctLabel(b)) || paidOn(b).localeCompare(paidOn(a)) || byName(a, b)
+    }[sortKey]);
     const mdY = d => { const x = String(d || "").slice(0, 10); return x.length === 10 ? x.slice(5, 7) + "/" + x.slice(8, 10) + "/" + x.slice(2, 4) : ""; };
     const amt = v => v === "" || v === null || v === undefined ? "" : (Math.round(Number(v) * 100) / 100).toFixed(2);
     const row = e => {
@@ -847,7 +861,8 @@
       Object.keys(insts).sort((x, y) => M.dropCmp(iname(x), iname(y))).map(i => '<optgroup label="' + esc(iname(i)) + '">' + opt("i:" + i, "All " + iname(i)) +
         insts[i].sort((x, y) => M.dropCmp(aname(x), aname(y))).map(a => opt("a:" + a, aname(a))).join("") + '</optgroup>').join("") +
       (noAcct || pf === "none" ? opt("none", "No account set") : "") + '</select></label>';
-    const html = '<div class="fin-view-bar fin-pa-bar"><label><span>Paid in the last</span><select data-fin-pa-days>' + PAID_DAYS.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + n + ' days</option>').join("") + '</select></label>' + fromSel +
+    const sortSel = '<label><span>Sort</span><select data-fin-pa-sort>' + PAID_SORTS.map(o => '<option value="' + o[0] + '"' + (o[0] === sortKey ? " selected" : "") + '>' + o[1] + '</option>').join("") + '</select></label>';
+    const html = '<div class="fin-view-bar fin-pa-bar"><label><span>Paid in the last</span><select data-fin-pa-days>' + PAID_DAYS.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + n + ' days</option>').join("") + '</select></label>' + fromSel + sortSel +
         '<span class="hint">' + esc(plural(list.length, "payment")) + '</span></div>' +
       '<p class="hint">Change any amount to what was actually paid, then save them all at once.</p>' +
       '<div class="card fin-bu">' + (list.map(row).join("") || '<div class="empty">No bills paid in the last ' + days + ' days' + (pf ? ' from that account' : '') + '.</div>') + '</div>' +
@@ -1405,6 +1420,13 @@
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "financial") return;
     if (t.matches("[data-fin='days']")) { fin.days = +t.value; C.render(); }
+    if (t.matches("[data-fin-pa-sort]")) {
+      // Keep anything already typed in while re-sorting.
+      const typed = {}; $$(".fin-pa-row [data-pa]").forEach(i => typed[i.closest(".fin-pa-row").dataset.id] = i.value);
+      fin.paidSort = t.value; try { localStorage.setItem("hh_fin_paidsort", t.value); } catch (x) { /* storage off */ }
+      C.render();
+      $$(".fin-pa-row [data-pa]").forEach(i => { const v = typed[i.closest(".fin-pa-row").dataset.id]; if (v !== undefined) { i.value = v; i.classList.toggle("changed", v.trim() !== i.dataset.orig); } });
+    }
     if (t.matches("[data-fin-pa-days], [data-fin-pa-from]")) {
       const days = t.matches("[data-fin-pa-days]");
       if ($$(".fin-pa-row [data-pa]").some(i => i.value.trim() !== i.dataset.orig) && !(await M.confirmSheet({ title: "Discard changes?", message: "Amounts you've changed here aren't saved yet. Show different payments anyway?", submitLabel: "Discard", danger: true }))) { t.value = days ? String(fin.paidDays) : fin.paidFrom; return; }
