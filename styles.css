@@ -1581,3 +1581,5 @@ body.scan-open { overflow: hidden; }
 .am-got { margin: 0 0 10px; font-weight: 600; }
 .am-actions { display: flex; gap: 10px; margin-top: 6px; }
 .am-actions .btn { flex: 1; justify-content: center; }
+.file-current { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.file-remove { color: var(--danger, #e5604f); }

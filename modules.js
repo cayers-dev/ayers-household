@@ -151,9 +151,11 @@
     if (f.type === "file") {
       const ro = f.readOnly || opts.readOnly;
       if (ro && !v) return "";
+      // Remove sits with the file it removes (not among the Take photo / Scan / Choose file buttons).
       return '<div class="field file-field"><label>' + label + '</label>' +
-        (v ? '<div class="file-current">' + fileHtml(ctx, v, "file-thumb") + '</div>' : "") +
-        (ro ? "" : filePicker(f.name, v ? "Replace" : "Add photo or file", v ? '<button type="button" class="link-btn" data-file-clear="' + esc(f.name) + '">Remove</button>' : "")) +
+        (v ? '<div class="file-current">' + fileHtml(ctx, v, "file-thumb") +
+          (ro ? "" : '<button type="button" class="link-btn file-remove" data-file-clear="' + esc(f.name) + '" data-file-label="' + esc(f.label || f.name) + '">Remove this file</button>') + '</div>' : "") +
+        (ro ? "" : filePicker(f.name, v ? "Replace" : "Add photo or file")) +
         (ro ? "" : hint) + '</div>';
     }
     if (f.readOnly || opts.readOnly) {
@@ -576,7 +578,8 @@
     });
     $$("[data-file-clear]", form).forEach(b => b.addEventListener("click", async () => {
       if (!rec) return;
-      if (!(await confirmSheet({ title: "Remove file?", message: "The file is unlinked here. It stays in the Vehicles folder in Drive.", submitLabel: "Remove", danger: true }))) return;
+      const what = (b.dataset.fileLabel || "file").toLowerCase();
+      if (!(await confirmSheet({ title: "Remove the " + what + "?", message: "The " + what + " is taken off this entry (the file itself stays in Drive). Only do this if you meant to remove it — to save other changes, tap Cancel and then Save.", submitLabel: "Remove " + what, danger: true }))) return;
       try {
         C.busy(true);
         const r = await C.api(ctx.key + ".clearFile", { module: ctx.key, table: rec.table, id: rec.id, field: b.dataset.fileClear, reload: true });
