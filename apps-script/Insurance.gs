@@ -474,6 +474,20 @@ function insAutoPolicyOn_(vehicleId, iso) {
       .find(p => insTermsOf_(def, p["Policy ID"]).some(t => insIso_(t["Start Date"]) <= iso && insIso_(t["End Date"]) >= iso));
    return hit ? hit["Policy ID"] : "";
 }
+// For Pets: the policies covering each pet now -> { petId: [{ policyId, label, policyNumber, start, end, claims, status }] }.
+function insPetPolicies_(user) {
+   const out = {};
+   if (!insModuleOn_("insurance")) return out;
+   const def = insuranceDef_(), today = vehToday_();
+   modRows_(def, "covered").filter(c => c["Kind"] === "Pet" && c["Pet ID"] && !(c["End Date"] && insIso_(c["End Date"]) < today)).forEach(c => {
+      const p = modRows_(def, "policies").find(x => x["Policy ID"] === c["Policy ID"]);
+      if (!p || !insCanSeePolicy_(user, p)) return;
+      const t = insCurrentTerm_(insTermsOf_(def, p["Policy ID"]), today);
+      (out[c["Pet ID"]] = out[c["Pet ID"]] || []).push({ policyId: p["Policy ID"], label: insPolicyName_(def, p), status: p["Status"], policyNumber: t ? t["Policy Number"] : "",
+         start: t ? insIso_(t["Start Date"]) : "", end: t ? insIso_(t["End Date"]) : "", claims: p["Claims Phone"] || "" });
+   });
+   return out;
+}
 // Policy labels for Vehicles (claim pages): { policyId: "American Family Auto · BX1024915" }.
 function insPolicyLabels_(user) {
    const out = {};

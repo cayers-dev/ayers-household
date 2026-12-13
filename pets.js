@@ -251,9 +251,21 @@
       section("Basics", kv([["Sex", [p["Sex"], p["Fixed"] === true ? (p["Sex"] === "Female" ? "spayed" : "neutered") : ""].filter(Boolean).join(", ")], ["Born", f("Birth Date") + (p["Birth Date Approximate"] === true && p["Birth Date"] ? " (approx.)" : "")],
         ["Adopted", f("Adoption Date")], ["Color / markings", p["Color"]], ["Microchip", p["Microchip"]], ["Primary person", p["Primary Person"] ? M.userName(ctx, p["Primary Person"]) : ""], ["Status", p["Status"]]]) || '<div class="card"><div class="empty">No details yet.</div></div>') +
       (food ? section("Food", kv([["Each meal", food]])) : "") +
-      ((p["License Number"] || p["License Expires"] || p["Insurance Company"]) ? section("License & insurance", kv([["County license", p["License Number"]], ["License expires", f("License Expires")], ["Insurance", [p["Insurance Company"], p["Insurance Policy"]].filter(Boolean).join(", ")]])) : "") +
+      ((p["License Number"] || p["License Expires"]) ? section("License", kv([["County license", p["License Number"]], ["License expires", f("License Expires")]])) : "") +
+      petInsurance(p) +
       section("Weight", wHtml, can("weights", "add") ? '<button class="link-btn" data-pt="add-weight" data-id="' + esc(pid) + '">+ Add</button>' : "") +
       (p["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(p["Notes"]) + '</div></div>') : "");
+  }
+
+  // Insurance (its own module): the pet policies covering this pet, with the claims number.
+  function petInsurance(p) {
+    if (!D().insOn || !C.state.modules.some(m => m.key === "insurance" && m.status === "Active")) return "";
+    const ps = (D().insurance || {})[p["Pet ID"]] || [];
+    const mdy = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? m[2] + "/" + m[3] + "/" + m[1].slice(2) : ""; };
+    return section("Insurance", '<div class="card list">' + (ps.map(x => '<a class="list-item" href="#/insurance/p/' + encodeURIComponent(x.policyId) + '"><span class="thumb">' + IC.tag + '</span><div class="body"><div class="title">' + esc(x.label) + '</div>' +
+      '<div class="sub">' + esc([x.policyNumber, x.start ? mdy(x.start) + " – " + mdy(x.end) : ""].filter(Boolean).join(" · ")) + '</div></div><span class="thumb">' + ICONS.next + '</span></a>' +
+      (x.claims ? '<div class="list-item"><div class="body"><div class="title">Claims</div><div class="sub">' + M.phoneLink(x.claims) + '</div></div></div>' : "")).join("") ||
+      '<div class="empty">Not on a pet policy. Add one in <a href="#/insurance">Insurance</a> (type Pet).</div>') + '</div>');
   }
 
   function petCare(p) {

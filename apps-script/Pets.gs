@@ -50,8 +50,6 @@ function petsDef_() {
                { name: "Microchip", label: "Microchip number", type: "text" },
                { name: "License Number", label: "County license number", type: "text" },
                { name: "License Expires", type: "date" },
-               { name: "Insurance Company", type: "text" },
-               { name: "Insurance Policy", type: "text" },
                { name: "Primary Person", type: "user", hint: "Gets the reminders (unless a treatment says otherwise)" },
                { name: "Status", type: "list", list: "Status", required: true, default: "Active" },
                { name: "Food Brand", type: "list", list: "Food Brand" },
@@ -341,7 +339,10 @@ function petsLoad_(req, user) {
       weights: see("pets") ? modRows_(def, "weights") : [],
       visits: see("visits") ? modRows_(def, "visits") : [],
       schedules: see("care") ? modRows_(def, "schedules") : [], logs: see("care") ? modRows_(def, "logs") : [], meds: see("care") ? modRows_(def, "meds") : [],
-      status: see("care") ? petsStatus_(def, days) : {}, days: days
+      status: see("care") ? petsStatus_(def, days) : {}, days: days,
+      // Pet insurance lives in Insurance (Pet policies that cover each pet).
+      insurance: typeof insPetPolicies_ === "function" ? (() => { try { return insPetPolicies_(user); } catch (e) { console.warn("Pet insurance: " + e); return {}; } })() : {},
+      insOn: typeof insModuleOn_ === "function" && insModuleOn_("insurance")
    };
 }
 
