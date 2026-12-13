@@ -209,7 +209,7 @@
       onReady: form => {
         formEl = form;
         M.wireAddNew(ctx, "items", form);
-        M.wireFiles(ctx, form, null);
+        M.wireFiles(ctx, form, null, "items");
         form.addEventListener("click", e => {
           if (e.target.closest("[data-inv-addl]")) { $(".inv-lines", form).insertAdjacentHTML("beforeend", line()); $(".inv-lines [data-line]:last-child input", form).focus(); }
           const rm = e.target.closest("[data-inv-rm]"); if (rm && $$(".inv-lines [data-line]", form).length > 1) rm.closest("[data-line]").remove();

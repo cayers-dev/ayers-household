@@ -188,6 +188,7 @@ function homeDef_() {
          load:        { fn: homeLoad_ },
          file:        { fn: (req, user) => modServeFile_(homeDef_(), req, user) },
          upload:      { fn: homeUpload_, write: true },
+         fileName:    { fn: homeFileName_ },
          clearFile:   { fn: (req, user) => modClearFileOf_(homeDef_(), req, user), write: true },
          acceptQuote: { fn: homeAcceptQuote_, write: true },
          saveReceipt: { fn: homeSaveReceipt_, write: true },
@@ -400,13 +401,22 @@ function homeDone_(req, user) {
    return { id: id };
 }
 
-function homeUpload_(req, user) {
-   const def = homeDef_();
-   return modUploadTo_(def, HOME_FOLDERS, req, user, row => {
+function homeNameOf_(def, req) {
+   return row => {
       if (req.table === "mlog") return row["Maintenance ID"] + " " + homeJobName_(def, row["Maintenance ID"]);
       if (req.table === "receipts") return row["Project ID"] ? row["Project ID"] + " " + homeProjectName_(def, row["Project ID"]) : row["Receipt ID"] + " " + (row["Store"] || "");
       return row["Project ID"] + " " + homeProjectName_(def, row["Project ID"]);
-   }, row => homeIso_(row["Date"]));
+   };
+}
+const homeDateOf_ = row => homeIso_(row["Date"]);
+function homeUpload_(req, user) {
+   const def = homeDef_();
+   return modUploadTo_(def, HOME_FOLDERS, req, user, homeNameOf_(def, req), homeDateOf_);
+}
+function homeFileName_(req, user) {
+   const def = homeDef_();
+   if (!HOME_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => modUploadBase_(def, HOME_FOLDERS, req, row, homeNameOf_(def, req), homeDateOf_));
 }
 
 // ------------------------------------------------------------

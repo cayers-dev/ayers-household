@@ -1572,3 +1572,12 @@ body.scan-open { overflow: hidden; }
 .am-btn svg { grid-row: span 2; width: 24px; height: 24px; }
 .am-btn span { font-weight: 600; font-size: 16px; }
 .am-btn small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.file-name { flex-basis: 100%; margin-top: 6px; }
+.file-name[hidden], .am-name[hidden], .am-pick[hidden] { display: none; }
+.file-name label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.file-name-row { display: flex; align-items: center; gap: 6px; }
+.file-name-row input { flex: 1; min-width: 0; }
+.file-ext { color: var(--muted); font-size: 14px; }
+.am-got { margin: 0 0 10px; font-weight: 600; }
+.am-actions { display: flex; gap: 10px; margin-top: 6px; }
+.am-actions .btn { flex: 1; justify-content: center; }

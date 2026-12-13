@@ -430,7 +430,7 @@
     const f = files.length > 1 ? await photosToPdf(files) : await prepareFile(files[0]);
     C.busy(true);
     try {
-      const r = await C.api(ctx.key + ".upload", { module: ctx.key, table: table, id: id, field: field, file: f, reload: true });
+      const r = await C.api(ctx.key + ".upload", { module: ctx.key, table: table, id: id, field: field, file: f, name: files[0]._saveName || "", reload: true });
       if (r.moduleData && ctx.applyData) ctx.applyData(r.moduleData);
       toast(files.length > 1 ? "Saved as one PDF (" + files.length + " pages)" : "File saved");
       C.render();
@@ -450,7 +450,8 @@
       '<button type="button" class="btn file-scan" data-file-scan>' + SCAN_ICON + ' Scan</button>' +
       '<label class="btn file-btn">' + FILE_ICON + ' <span class="file-btn-l">Choose file</span><input type="file" accept="image/*,application/pdf" multiple data-file-input="' + esc(key) + '"></label>' +
       '<input type="file" hidden data-file-scanned="' + esc(key) + '">' +
-      (extra || "") + '<span class="file-picked"></span><button type="button" class="link-btn file-reset" hidden>Clear</button></div>';
+      (extra || "") + '<span class="file-picked"></span><button type="button" class="link-btn file-reset" hidden>Clear</button>' +
+      '<div class="file-name" hidden><label>File name</label><div class="file-name-row"><input type="text" data-file-name maxlength="140" autocomplete="off" spellcheck="false" aria-label="File name"><span class="file-ext"></span></div></div></div>';
   }
   // "+ Add" for photo/document collections (claim documents, project photos): pick what it is,
   // then Take photo (one image), Scan (one PDF) or Choose files (photos and/or PDFs, each its own entry).
@@ -461,33 +462,91 @@
       const kinds = o.kinds || [];
       openSheet({
         title: o.title || "Add photo or document", noSubmit: true,
-        body: (kinds.length ? '<div class="field"><label for="am-kind">' + esc(o.kindLabel || "What is it?") + '</label><select id="am-kind" data-am-kind>' +
+        body: '<div class="am-pick">' + (kinds.length ? '<div class="field"><label for="am-kind">' + esc(o.kindLabel || "What is it?") + '</label><select id="am-kind" data-am-kind>' +
             kinds.map(k => '<option value="' + esc(k) + '"' + (k === o.kind ? " selected" : "") + '>' + esc(k) + '</option>').join("") + '</select></div>' : "") +
           '<div class="am-btns">' +
           '<label class="btn am-btn">' + CAM_ICON + '<span>Take photo</span><small>Saved as a photo</small><input type="file" accept="image/*" capture="environment" data-am="photo" hidden></label>' +
           '<button type="button" class="btn am-btn" data-am-scan>' + SCAN_ICON + '<span>Scan</span><small>Saved as a PDF (1 or more pages)</small></button>' +
           '<label class="btn am-btn">' + FILE_ICON + '<span>Choose files</span><small>Photos or PDFs on your phone</small><input type="file" accept="image/*,application/pdf" multiple data-am="choose" hidden></label>' +
-          '</div>',
+          '</div></div>' +
+          // Take photo / Scan: name it (the usual name is filled in), then Save.
+          '<div class="am-name" hidden><p class="am-got"></p><div class="field"><label for="am-name">File name</label><div class="file-name-row"><input type="text" id="am-name" data-am-name maxlength="140" autocomplete="off" spellcheck="false"><span class="file-ext"></span></div></div>' +
+          '<div class="am-actions"><button type="button" class="btn" data-am-back>Back</button><button type="button" class="btn primary" data-am-save>Save</button></div></div>',
         onClose: () => { if (!done) resolve(null); },
         onReady: (form, close) => {
           const kind = () => { const k = form.querySelector("[data-am-kind]"); return k ? k.value : ""; };
-          const finish = (files, how) => { done = true; const k = kind(); close(); resolve({ kind: k, files: files, how: how }); };
-          form.addEventListener("change", e => { const i = e.target; if (i.dataset && i.dataset.am && i.files && i.files.length) finish(Array.from(i.files), i.dataset.am); });
+          const finish = (files, how, name) => { done = true; const k = kind(); close(); resolve({ kind: k, files: files, how: how, name: name || "" }); };
+          const pickEl = form.querySelector(".am-pick"), nameEl = form.querySelector(".am-name"), box = form.querySelector("[data-am-name]");
+          let held = null;
+          const askName = async (files, how) => {
+            held = { files: files, how: how };
+            pickEl.hidden = true; nameEl.hidden = false;
+            const k = kind();
+            form.querySelector(".am-got").textContent = (how === "scan" ? "Scan · " + (files[0]._pages || 1) + ((files[0]._pages || 1) === 1 ? " page" : " pages") : "Photo taken") + (k ? " · " + k : "");
+            form.querySelector(".am-name .file-ext").textContent = how === "scan" ? ".pdf" : ".jpg";
+            box.value = ""; delete box.dataset.edited; box.placeholder = "Getting the usual name…";
+            const usual = o.previewName ? await o.previewName(k, how) : "";
+            if (!box.dataset.edited) { box.value = usual; box.dataset.usual = usual; }
+            box.placeholder = "Name this file";
+          };
+          box.addEventListener("input", () => { if (box.value.trim() !== (box.dataset.usual || "")) box.dataset.edited = "1"; else delete box.dataset.edited; });
+          box.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); form.querySelector("[data-am-save]").click(); } });
+          form.querySelector("[data-am-back]").addEventListener("click", () => { held = null; nameEl.hidden = true; pickEl.hidden = false; });
+          form.querySelector("[data-am-save]").addEventListener("click", () => {
+            if (!held) return;
+            finish(held.files, held.how, box.dataset.edited ? box.value.trim() : "");
+          });
+          form.addEventListener("change", e => {
+            const i = e.target;
+            if (!(i.dataset && i.dataset.am && i.files && i.files.length)) return;
+            const files = Array.from(i.files); i.value = "";
+            if (i.dataset.am === "photo") askName(files, "photo"); else finish(files, i.dataset.am);
+          });
           form.querySelector("[data-am-scan]").addEventListener("click", async () => {
             if (!window.HHScan) return;
             const pages = await window.HHScan.open();
             if (!pages.length) return;
-            try { finish([await window.HHScan.toPdf(pages)], "scan"); } catch (err) { toast("The scan couldn't be saved: " + err.message, true); }
+            try { askName([await window.HHScan.toPdf(pages)], "scan"); } catch (err) { toast("The scan couldn't be saved: " + err.message, true); }
           });
         }
       });
     });
   }
+  // A photo or scan carries the name typed for it (only if it was changed from the usual one).
   function pickedFiles(form) {
-    return form ? $$(".file-pick", form).filter(p => p._files && p._files.length).map(p => ({ field: p.dataset.fileKey, file: p._files, files: p._files })) : [];
+    return form ? $$(".file-pick", form).filter(p => p._files && p._files.length).map(p => {
+      const box = p.querySelector("[data-file-name]");
+      if (p._kind !== "choose" && box) p._files[0]._saveName = box.dataset.edited && box.value.trim() ? box.value.trim() : "";
+      return { field: p.dataset.fileKey, file: p._files, files: p._files };
+    }) : [];
   }
-  function wireFiles(ctx, form, rec) {
+  // The usual name for a file (from the server), for the name box. "" if it can't be worked out.
+  async function fileNamePreview(ctx, table, field, id, values) {
+    try { return (await C.api(ctx.key + ".fileName", { module: ctx.key, table: table, field: field, id: id || "", values: values || {} })).name || ""; }
+    catch (e) { return ""; }
+  }
+  // opts: { fieldOf(key), valuesOf(key) } for pickers whose key isn't the field (e.g. one card per vehicle).
+  function wireFiles(ctx, form, rec, table, opts) {
+    opts = opts || {};
+    table = table || (rec && rec.table) || "";
     $$(".file-pick", form).forEach(p => {
+      const nameWrap = p.querySelector(".file-name"), nameBox = p.querySelector("[data-file-name]");
+      // Take photo / Scan: show the name box with the usual name, ready to change.
+      const offerName = async kind => {
+        if (!nameWrap) return;
+        nameWrap.hidden = kind === "choose";
+        if (kind === "choose") return;
+        p.querySelector(".file-ext").textContent = kind === "scan" ? ".pdf" : ".jpg";
+        if (nameBox.dataset.edited) return;
+        nameBox.value = ""; nameBox.placeholder = "Getting the usual name…";
+        const key = p.dataset.fileKey, field = opts.fieldOf ? opts.fieldOf(key) : key;
+        const values = Object.assign(C.collect(form), opts.valuesOf ? opts.valuesOf(key) : {});
+        Object.keys(values).forEach(k => { if (values[k] === "__new__") delete values[k]; });
+        const name = table ? await fileNamePreview(ctx, table, field, rec && rec.id, values) : "";
+        if (!nameBox.dataset.edited) { nameBox.value = name; nameBox.dataset.usual = name; }
+        nameBox.placeholder = "Name this file";
+      };
+      if (nameBox) nameBox.addEventListener("input", () => { if (nameBox.value.trim() !== (nameBox.dataset.usual || "")) nameBox.dataset.edited = "1"; else delete nameBox.dataset.edited; });
       const show = () => {
         const n = (p._files || []).length, s = p.querySelector(".file-picked"), l = p.querySelector(".file-btn-l");
         const pages = p._kind === "scan" && n ? (p._files[0]._pages || 1) : 0;
@@ -508,8 +567,9 @@
         p._kind = kind;
         i.value = "";
         show();
+        offerName(kind);
       });
-      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; show(); });
+      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; show(); if (nameWrap) nameWrap.hidden = true; });
     });
     $$("[data-file-clear]", form).forEach(b => b.addEventListener("click", async () => {
       if (!rec) return;
@@ -570,7 +630,7 @@
         formEl = form;
         $$("input, select, textarea", form).forEach(el => { if (!editable && el.type !== "hidden") el.disabled = true; });
         wireAddNew(ctx, table, form);
-        wireFiles(ctx, form, row ? { table: table, id: id, close: close } : null);
+        wireFiles(ctx, form, row ? { table: table, id: id, close: close } : null, table);
         if (ctx.onFormReady) ctx.onFormReady(table, form, row);
         $$("[data-rf]", form).forEach(b => b.addEventListener("click", async () => {
           const act = b.dataset.rf;
@@ -822,6 +882,6 @@
     userName: userName, userLabel: userLabel, phone: phone, phoneLink: phoneLink,
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
-    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
+    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, fileNamePreview: fileNamePreview, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
   };
 })();

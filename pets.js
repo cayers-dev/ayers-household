@@ -141,7 +141,7 @@
       onReady: (form, close) => {
         formEl = form;
         M.wireAddNew(ctx, "visits", form);
-        M.wireFiles(ctx, form, row ? { table: "visits", id: id, close: close } : null);
+        M.wireFiles(ctx, form, row ? { table: "visits", id: id, close: close } : null, "visits");
         const petSel = form.querySelector('select[name="Pet ID"]');
         if (petSel) petSel.addEventListener("change", () => { const box = $(".pt-trts", form); if (box) box.innerHTML = trtBox(petSel.value); });
         const del = form.querySelector('[data-pv="delete"]');

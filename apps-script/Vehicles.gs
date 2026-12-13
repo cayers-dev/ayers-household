@@ -326,6 +326,7 @@ function vehiclesDef_() {
          saveVisit: { fn: vehiclesSaveVisit_, write: true },
          addPolicy: { fn: vehiclesAddPolicy_, write: true },
          upload:    { fn: vehiclesUpload_, write: true },
+         fileName:  { fn: vehFileName_ },
          clearFile: { fn: vehiclesClearFile_, write: true },
          followUp:  { fn: vehiclesFollowUp_, write: true },
          setFeatures: { fn: vehiclesSetFeatures_, write: true },
@@ -677,7 +678,22 @@ function vehiclesAddPolicy_(req, user) {
    return { id: policyId, cards: cards };
 }
 
-// req: { table, id, field, file: { data (base64), mimeType, name } } -> saves to Drive and links it.
+// Default file name: "<vehicle or claim> – <what> – <date>".
+function vehFileBase_(def, req, row) {
+   const t = modTableDef_(def, req.table);
+   const claim = row["Claim ID"] ? vehFind_(def, "claims", row["Claim ID"]) : null;
+   const vehId = row["Vehicle ID"] || (claim ? claim["Vehicle ID"] : "");
+   const date = req.table === "visits" || (req.table === "cdocs" && row["Date"]) ? vehIso_(row["Date"]) : vehToday_();
+   const vName = (claim ? claim["Claim ID"] + " " : "") + (vehId ? (claim ? "" : vehId + " ") + vehVehicleName_(def, vehId).replace(/\s*\(.*\)$/, "") : row[t.id]);
+   const label = req.table === "cdocs" ? (row["Type"] || "Document") : VEHICLES_FOLDERS[req.table].label;
+   return vName + " – " + label + " – " + date;
+}
+function vehFileName_(req, user) {
+   const def = vehiclesDef_();
+   if (!VEHICLES_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => vehFileBase_(def, req, row));
+}
+// req: { table, id, field, file: { data (base64), mimeType, name }, name (optional, what to call it) } -> saves to Drive and links it.
 function vehiclesUpload_(req, user) {
    const def = vehiclesDef_(), t = modTableDef_(def, req.table);
    const f = t.fields.find(x => x.name === req.field && x.type === "file");
@@ -690,13 +706,7 @@ function vehiclesUpload_(req, user) {
    const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
    if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
    if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
-   const claim = row["Claim ID"] ? vehFind_(def, "claims", row["Claim ID"]) : null;
-   const vehId = row["Vehicle ID"] || (claim ? claim["Vehicle ID"] : "");
-   const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" }[file.mimeType];
-   const date = req.table === "visits" || (req.table === "cdocs" && row["Date"]) ? vehIso_(row["Date"]) : vehToday_();
-   const vName = (claim ? claim["Claim ID"] + " " : "") + (vehId ? (claim ? "" : vehId + " ") + vehVehicleName_(def, vehId).replace(/\s*\(.*\)$/, "") : row[t.id]);
-   const label = req.table === "cdocs" ? (row["Type"] || "Document") : VEHICLES_FOLDERS[req.table].label;
-   const name = (vName + " – " + label + " – " + date).replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + ext;
+   const name = modFileName_(req.name, vehFileBase_(def, req, row), file.mimeType);
    const saved = DriveApp.getFolderById(VEHICLES_FOLDERS[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
    saved.setDescription(row[t.id] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
    const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";

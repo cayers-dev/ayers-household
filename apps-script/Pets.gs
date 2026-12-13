@@ -162,6 +162,7 @@ function petsDef_() {
          load:      { fn: petsLoad_ },
          file:      { fn: petsFile_ },
          upload:    { fn: petsUpload_, write: true },
+         fileName:  { fn: petsFileName_ },
          clearFile: { fn: petsClearFile_, write: true },
          saveVisit: { fn: petsSaveVisit_, write: true },
          give:      { fn: petsGive_, write: true },
@@ -403,7 +404,17 @@ function petsFollowUp_(req, user) {
    return { done: !!req.done };
 }
 
-// Files: pet photo, visit records, treatment certificates.
+// Files: pet photo, visit records, treatment certificates. Default name "<pet> – <what> – <date>".
+function petsFileBase_(def, req, row) {
+   const petId = row["Pet ID"];
+   const date = req.table === "pets" ? vehToday_() : petsIso_(row["Date"]);
+   return petId + " " + petsPetName_(def, petId) + " – " + PETS_FOLDERS[req.table].label + " – " + date;
+}
+function petsFileName_(req, user) {
+   const def = petsDef_();
+   if (!PETS_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => petsFileBase_(def, req, row));
+}
 function petsUpload_(req, user) {
    const def = petsDef_(), t = modTableDef_(def, req.table);
    const f = t.fields.find(x => x.name === req.field && x.type === "file");
@@ -415,11 +426,7 @@ function petsUpload_(req, user) {
    const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
    if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
    if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
-   const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" }[file.mimeType];
-   const petId = req.table === "pets" ? row["Pet ID"] : row["Pet ID"];
-   const date = req.table === "pets" ? vehToday_() : petsIso_(row["Date"]);
-   const name = (petId + " " + petsPetName_(def, petId) + " – " + PETS_FOLDERS[req.table].label + " – " + date)
-      .replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + ext;
+   const name = modFileName_(req.name, petsFileBase_(def, req, row), file.mimeType);
    const saved = DriveApp.getFolderById(PETS_FOLDERS[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
    saved.setDescription(row[t.id] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
    const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";

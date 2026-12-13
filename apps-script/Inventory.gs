@@ -107,6 +107,7 @@ function inventoryDef_() {
          load:        { fn: invLoad_ },
          file:        { fn: (req, user) => modServeFile_(inventoryDef_(), req, user) },
          upload:      { fn: invUpload_, write: true },
+         fileName:    { fn: invFileName_ },
          clearFile:   { fn: (req, user) => modClearFileOf_(inventoryDef_(), req, user), write: true },
          addMany:     { fn: invAddMany_, write: true },
          shareFile:   { fn: invShareFile_, write: true },
@@ -290,13 +291,21 @@ function invShareFile_(req, user) {
    });
    return { shared: (req.toIds || []).length };
 }
-function invUpload_(req, user) {
-   const def = inventoryDef_();
+function invFileParts_(def, req) {
    const folders = Object.assign({}, INV_FOLDERS);
    if (req.table === "items" && INV_FIELD_FOLDERS[req.field]) folders.items = Object.assign({}, INV_FOLDERS.items, { id: INV_FIELD_FOLDERS[req.field] });
-   return modUploadTo_(def, folders, req, user,
-      row => req.table === "items" ? row["Item ID"] + " " + row["Name"] : row["Item ID"] + " " + invItemName_(def, row["Item ID"]),
-      row => req.table === "items" ? invIso_(row["Purchase Date"]) || vehToday_() : invIso_(row["Date"]));
+   return { folders: folders,
+      nameOf: row => req.table === "items" ? row["Item ID"] + " " + row["Name"] : row["Item ID"] + " " + invItemName_(def, row["Item ID"]),
+      dateOf: row => req.table === "items" ? invIso_(row["Purchase Date"]) || vehToday_() : invIso_(row["Date"]) };
+}
+function invUpload_(req, user) {
+   const def = inventoryDef_(), p = invFileParts_(def, req);
+   return modUploadTo_(def, p.folders, req, user, p.nameOf, p.dateOf);
+}
+function invFileName_(req, user) {
+   const def = inventoryDef_(), p = invFileParts_(def, req);
+   if (!p.folders[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => modUploadBase_(def, p.folders, req, row, p.nameOf, p.dateOf));
 }
 
 // ------------------------------------------------------------

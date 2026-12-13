@@ -87,6 +87,7 @@ function drinksDef_() {
          load:      { fn: drkLoad_ },
          file:      { fn: (req, user) => modServeFile_(drinksDef_(), req, user) },
          upload:    { fn: drkUpload_, write: true },
+         fileName:  { fn: drkFileName_ },
          clearFile: { fn: (req, user) => modClearFileOf_(drinksDef_(), req, user), write: true },
          rate:      { fn: drkRate_, write: true },
          log:       { fn: drkLog_, write: true },
@@ -227,9 +228,15 @@ function drkWant_(req, user) {
    return { on: true };
 }
 
+const drkNameOf_ = row => row["Drink ID"] + " " + row["Name"], drkDateOf_ = row => vehToday_();
 function drkUpload_(req, user) {
    const def = drinksDef_();
-   return modUploadTo_(def, DRK_FOLDERS, req, user, row => row["Drink ID"] + " " + row["Name"], row => vehToday_());
+   return modUploadTo_(def, DRK_FOLDERS, req, user, drkNameOf_, drkDateOf_);
+}
+function drkFileName_(req, user) {
+   const def = drinksDef_();
+   if (!DRK_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => modUploadBase_(def, DRK_FOLDERS, req, row, drkNameOf_, drkDateOf_));
 }
 
 // ------------------------------------------------------------

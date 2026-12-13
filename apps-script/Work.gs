@@ -196,6 +196,7 @@ function workDef_() {
          load:        { fn: workLoad_ },
          file:        { fn: workFile_ },
          upload:      { fn: workUpload_, write: true },
+         fileName:    { fn: workFileName_ },
          clearFile:   { fn: workClearFile_, write: true },
          saveReceipt: { fn: workSaveReceipt_, write: true },
          saveApp:     { fn: workSaveApp_, write: true },
@@ -671,6 +672,21 @@ function workLoad_(req, user) {
 // ------------------------------------------------------------
 // Files: receipts, applications, jobs, log entries
 // ------------------------------------------------------------
+function workFileBase_(def, req, row) {
+   let lead, date = vehToday_();
+   if (req.table === "receipts") { lead = row["Receipt ID"] + " " + (row["Store"] || ""); date = workIso_(row["Date"]) || date; }
+   else {
+      const appId = row["Application ID"];
+      const app = (appId && vehFind_(def, "applications", appId)) || {};
+      lead = appId + " " + workCompanyName_(def, app["Company ID"]);
+   }
+   return lead + " – " + WORK_FOLDERS[req.table].label + " – " + date;
+}
+function workFileName_(req, user) {
+   const def = workDef_();
+   if (!WORK_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => workFileBase_(def, req, row));
+}
 function workUpload_(req, user) {
    const def = workDef_(), t = modTableDef_(def, req.table);
    const f = t.fields.find(x => x.name === req.field && x.type === "file");
@@ -682,15 +698,7 @@ function workUpload_(req, user) {
    const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
    if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
    if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
-   const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" }[file.mimeType];
-   let lead, date = vehToday_();
-   if (req.table === "receipts") { lead = row["Receipt ID"] + " " + (row["Store"] || ""); date = workIso_(row["Date"]) || date; }
-   else {
-      const appId = req.table === "applications" ? row["Application ID"] : row["Application ID"];
-      const app = vehFind_(def, "applications", appId) || {};
-      lead = appId + " " + workCompanyName_(def, app["Company ID"]);
-   }
-   const name = (lead + " – " + WORK_FOLDERS[req.table].label + " – " + date).replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + ext;
+   const name = modFileName_(req.name, workFileBase_(def, req, row), file.mimeType);
    const saved = DriveApp.getFolderById(WORK_FOLDERS[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
    saved.setDescription(row[t.id] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
    const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";

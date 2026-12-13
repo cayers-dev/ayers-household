@@ -759,6 +759,31 @@ function modSeed_(def, tableKey, rows, user) {
 // link written to the field. Files are served only to people who can see a row that links them.
 // ------------------------------------------------------------
 const MOD_FILE_TYPES = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" };
+// File names: the default "<who> – <what> – <date>"; a name the person typed (req.name) replaces it.
+function modCleanName_(s) {
+   return String(s || "").replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\b(undefined|null)\b/g, "")
+      .split(" – ").map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean).join(" – ").slice(0, 140);
+}
+function modFileName_(custom, base, mimeType) {
+   const typed = modCleanName_(String(custom || "").replace(/\.(jpe?g|png|webp|heic|heif|pdf)\s*$/i, ""));
+   return (typed || modCleanName_(base) || "File") + (MOD_FILE_TYPES[mimeType] || "");
+}
+// The default name a file would get, for the name box under Take photo / Scan (req: table, field,
+// id of the record, or values of a record not saved yet; a new record is named with the number it will get).
+function modFileNamePreview_(def, req, user, baseOf) {
+   const t = modTableDef_(def, req.table);
+   if (!t.fields.some(x => x.name === req.field && x.type === "file")) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   if (!coreCan_(user, def.key, t.area, "view")) throw coreError_("FORBIDDEN", "You don't have access to do that.");
+   const own = req.id ? modFind_(def, req.table, req.id) : { [t.id]: modNextId_(def, req.table) };
+   const row = Object.assign({}, own, req.values || {});
+   row[t.id] = own[t.id];
+   return { name: modCleanName_(baseOf(row)) };
+}
+function modUploadBase_(def, folders, req, row, nameOf, dateOf) {
+   const t = modTableDef_(def, req.table), f = t.fields.find(x => x.name === req.field && x.type === "file") || {};
+   const label = typeof folders[req.table].label === "function" ? folders[req.table].label(row, f) : folders[req.table].label;
+   return nameOf(row) + " – " + label + " – " + (dateOf(row) || vehToday_());
+}
 function modUploadTo_(def, folders, req, user, nameOf, dateOf) {
    const t = modTableDef_(def, req.table);
    const f = t.fields.find(x => x.name === req.field && x.type === "file");
@@ -770,9 +795,7 @@ function modUploadTo_(def, folders, req, user, nameOf, dateOf) {
    const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
    if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
    if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
-   const label = typeof folders[req.table].label === "function" ? folders[req.table].label(row, f) : folders[req.table].label;
-   const name = (nameOf(row) + " – " + label + " – " + (dateOf(row) || vehToday_()))
-      .replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + MOD_FILE_TYPES[file.mimeType];
+   const name = modFileName_(req.name, modUploadBase_(def, folders, req, row, nameOf, dateOf), file.mimeType);
    const saved = DriveApp.getFolderById(folders[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
    saved.setDescription(row[t.id] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
    const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";

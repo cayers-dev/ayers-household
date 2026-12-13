@@ -291,7 +291,7 @@
         formEl = form;
         if (!editable) $$("input, select, textarea, button[data-hm-addl], button[data-hm-rm]", form).forEach(el => el.disabled = true);
         M.wireAddNew(ctx, "receipts", form);
-        M.wireFiles(ctx, form, row ? { table: "receipts", id: id, close: close } : null);
+        M.wireFiles(ctx, form, row ? { table: "receipts", id: id, close: close } : null, "receipts");
         ctx.onFormReady("receipts", form);
         const box = $(".wk-lines", form), tot = $(".wk-totals", form);
         const totals = () => {
@@ -455,8 +455,9 @@
       case "done": doneSheet(d.id); break;
       case "all-log": hm.allLog[d.id] = true; C.render(); break;
       case "add-media":
-        M.addMedia({ title: "Add to this project", kindLabel: "What is it?", kinds: ["Before", "Progress", "After", "Document"], kind: "Progress" })
-          .then(r => { if (r) projectMedia(d.id, r.kind, r.files); });
+        M.addMedia({ title: "Add to this project", kindLabel: "What is it?", kinds: ["Before", "Progress", "After", "Document"], kind: "Progress",
+          previewName: k => M.fileNamePreview(ctx, "photos", "File", "", { "Project ID": d.id, "Kind": k, "Date": M.isoDay(new Date()) }) })
+          .then(r => { if (r) projectMedia(d.id, r.kind, r.files, r.name); });
         break;
       case "new-receipt": receiptForm("", d.id ? { "Project ID": d.id } : {}); break;
       case "edit-receipt": receiptForm(d.id); break;
@@ -487,7 +488,7 @@
     if (t.dataset.hmPhotos && t.files && t.files.length) { const files = Array.from(t.files); t.value = ""; projectMedia(t.dataset.hmPhotos, t.dataset.kind || "Progress", files); }
   });
   // Project photos & documents: each file is its own entry of the chosen kind.
-  async function projectMedia(pid, kind, files) {
+  async function projectMedia(pid, kind, files, name) {
       const noun = files.every(f => /^image\//.test(f.type)) ? "photo" : "file";
       const bar = document.createElement("div");
       bar.className = "vc-upload"; bar.setAttribute("role", "status");
@@ -499,7 +500,7 @@
         bar.textContent = "Uploading " + noun + " " + (i + 1) + " of " + ready.length + " – keep the app open";
         try {
           const r = await C.api("modAdd", { module: "home", table: "photos", values: { "Project ID": pid, "Kind": kind, "Date": M.isoDay(new Date()) } });
-          await C.api("home.upload", { module: "home", table: "photos", id: r.id, field: "File", file: ready[i] });
+          await C.api("home.upload", { module: "home", table: "photos", id: r.id, field: "File", file: ready[i], name: ready.length === 1 ? name || "" : "" });
           added++;
         } catch (err) { failed++; }
       }

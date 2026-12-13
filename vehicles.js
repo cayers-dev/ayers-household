@@ -217,7 +217,7 @@
       onReady: (form, close) => {
         formEl = form;
         M.wireAddNew(ctx, "visits", form);
-        M.wireFiles(ctx, form, row ? { table: "visits", id: id, close: close } : null);
+        M.wireFiles(ctx, form, row ? { table: "visits", id: id, close: close } : null, "visits");
         const box = $(".vh-lines", form);
         const total = () => { const s = readLines(form).reduce((a, l) => a + (Number(l["Cost"]) || 0), 0); $(".vh-total b", form).textContent = M.money(s) || "$0.00"; };
         const redraw = () => { lines = readLines(form).map(l => Object.assign(l, l.id ? { "Line ID": l.id } : {})); };
@@ -269,7 +269,7 @@
     C.openSheet({
       title: "Add insurance policy", body: body, submitLabel: "Add",
       onReady: form => {
-        formEl = form; M.wireAddNew(ctx, "policies", form); M.wireFiles(ctx, form, null);
+        formEl = form; M.wireAddNew(ctx, "policies", form); M.wireFiles(ctx, form, null, "cards", { fieldOf: () => "Card", valuesOf: key => ({ "Vehicle ID": key }) });
       },
       onSubmit: async v => {
         const values = {};
@@ -751,7 +751,7 @@
   // picked photos part-way through), then each becomes its own document. A failed step is
   // tried again; one photo that won't go doesn't stop the rest. Data reloads once at the end.
   let uploading = false;
-  async function claimPhotos(claimId, files, type) {
+  async function claimPhotos(claimId, files, type, name) {
     type = type || "Damage photo";
     const noun = files.every(f => /^image\//.test(f.type)) ? "photo" : "file";
     if (uploading) { toast("Files are still uploading – wait for them to finish.", true); return; }
@@ -783,7 +783,7 @@
         let docId = "";
         try {
           docId = (await attempt(() => C.api("modAdd", { module: "vehicles", table: "cdocs", values: { "Claim ID": claimId, "Type": type, "Date": M.isoDay(new Date()) } }))).id;
-          await attempt(() => C.api("vehicles.upload", { module: "vehicles", table: "cdocs", id: docId, field: "File", file: ready[i] }));
+          await attempt(() => C.api("vehicles.upload", { module: "vehicles", table: "cdocs", id: docId, field: "File", file: ready[i], name: ready.length === 1 ? name || "" : "" }));
           added++;
         } catch (err) { failed.push(ready[i].name || noun + " " + (i + 1)); lastErr = err.message; }
       }
@@ -816,8 +816,9 @@
       case "claim-edit": claimForm(d.id, d.part); break;
       case "claim-media": {
         const types = rows("lists").filter(l => l["List"] === "Claim Document Type" && l["Active"] !== false).map(l => l["Value"]);
-        M.addMedia({ title: "Add to this claim", kindLabel: "Type", kinds: types, kind: types.indexOf("Damage photo") !== -1 ? "Damage photo" : types[0] })
-          .then(r => { if (r) claimPhotos(d.id, r.files, r.kind); });
+        M.addMedia({ title: "Add to this claim", kindLabel: "Type", kinds: types, kind: types.indexOf("Damage photo") !== -1 ? "Damage photo" : types[0],
+          previewName: k => M.fileNamePreview(ctx, "cdocs", "File", "", { "Claim ID": d.id, "Type": k, "Date": M.isoDay(new Date()) }) })
+          .then(r => { if (r) claimPhotos(d.id, r.files, r.kind, r.name); });
         break;
       }
       case "claim-add": {

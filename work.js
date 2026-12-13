@@ -328,7 +328,7 @@
         formEl = form;
         if (!editable) $$("input, select, textarea, button[data-wk-addl], button[data-wk-rm]", form).forEach(el => el.disabled = true);
         M.wireAddNew(ctx, "receipts", form);
-        M.wireFiles(ctx, form, row ? { table: "receipts", id: id, close: close } : null);
+        M.wireFiles(ctx, form, row ? { table: "receipts", id: id, close: close } : null, "receipts");
         const box = $(".wk-lines", form), tot = $(".wk-totals", form);
         const assignSel = form.querySelector('select[name="Assigned To"]');
         let lastAssign = assignSel ? assignSel.value : "";

@@ -292,6 +292,7 @@ function financialDef_() {
          setPaidFrom: { fn: finSetPaidFrom_, write: true },
          setNextMonth: { fn: finSetNextMonth_, write: true },
          upload:      { fn: finUpload_, write: true },
+         fileName:    { fn: finFileName_ },
          clearFile:   { fn: finClearFile_, write: true },
          saveOption:  { fn: finSaveOption_, write: true },
          toHockey:    { fn: finToHockey_, write: true },
@@ -1355,6 +1356,14 @@ function finToHockey_(req, user) {
 }
 
 // Statement / confirmation file on a bill entry (Financial ▸ Statements in Drive).
+function finFileBase_(def, req, row) {
+   return row["Entry ID"] + " " + finItemName_(def, "bills", row["Bill ID"]) + " – " + FIN_FOLDERS[req.table].label + " – " + finIso_(row["Due Date"]);
+}
+function finFileName_(req, user) {
+   const def = financialDef_();
+   if (!FIN_FOLDERS[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => finFileBase_(def, req, row));
+}
 function finUpload_(req, user) {
    const def = financialDef_(), t = modTableDef_(def, req.table);
    const f = t.fields.find(x => x.name === req.field && x.type === "file");
@@ -1366,9 +1375,7 @@ function finUpload_(req, user) {
    const bytes = Utilities.base64Decode(String(file.data || "").replace(/^data:[^,]*,/, ""));
    if (!bytes.length) throw coreError_("INVALID", "The file is empty.");
    if (bytes.length > 15 * 1024 * 1024) throw coreError_("INVALID", "That file is too large (15 MB at most).");
-   const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "application/pdf": ".pdf" }[file.mimeType];
-   const name = (row["Entry ID"] + " " + finItemName_(def, "bills", row["Bill ID"]) + " – " + FIN_FOLDERS[req.table].label + " – " + finIso_(row["Due Date"]))
-      .replace(/[\\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + ext;
+   const name = modFileName_(req.name, finFileBase_(def, req, row), file.mimeType);
    const saved = DriveApp.getFolderById(FIN_FOLDERS[req.table].id).createFile(Utilities.newBlob(bytes, file.mimeType, name));
    saved.setDescription(row["Entry ID"] + " · uploaded by " + user.name + " (" + user.id + ") via Ayers Household");
    const url = "https://drive.google.com/file/d/" + saved.getId() + "/view";

@@ -252,7 +252,7 @@
       title: t ? "Change your rating" : locked ? "Rate · " + locked["Name"] : "Log a drink", body: body, submitLabel: "Save",
       onReady: (form, close) => {
         formEl = form;
-        M.wireFiles(ctx, form, null);
+        M.wireFiles(ctx, form, null, "drinks");
         const name = $("#drk_name", form), sugg = $(".drk-sugg", form), pk = $(".drk-picked", form);
         const tried = $("[data-tried]", form);
         const showNew = on => form.querySelectorAll("[data-newdrink]").forEach(el => { el.hidden = !on; });
