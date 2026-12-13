@@ -802,10 +802,6 @@ function vehClaimNote_(def, claimId, text, user) {
 const vehClaimChecked_ = (c, item) => String(c["Checklist"] || "").split("|").map(x => x.trim()).indexOf(item) !== -1;
 // Registration renewal task (vehicles:reg:<id>): on while "Create a renewal task" is ticked.
 const VEH_REG_TASK_DAYS = 45;
-function vehAddDays_(iso, n) {
-   const p = String(iso).split("-").map(Number), d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
-   return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0");
-}
 function vehRegTask_(def, r, user) {
    if (typeof tasksUpsertAuto_ !== "function" || !r) return;
    const key = "vehicles:reg:" + r["Registration ID"];
