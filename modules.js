@@ -485,7 +485,8 @@
             form.querySelector(".am-got").textContent = (how === "scan" ? "Scan · " + (files[0]._pages || 1) + ((files[0]._pages || 1) === 1 ? " page" : " pages") : "Photo taken") + (k ? " · " + k : "");
             form.querySelector(".am-name .file-ext").textContent = how === "scan" ? ".pdf" : ".jpg";
             box.value = ""; delete box.dataset.edited; box.placeholder = "Getting the usual name…";
-            const usual = o.previewName ? await o.previewName(k, how) : "";
+            const usual = o.previewName ? await o.previewName(k, how) : null;
+            if (usual === null) { finish(files, how, ""); return; }
             if (!box.dataset.edited) { box.value = usual; box.dataset.usual = usual; }
             box.placeholder = "Name this file";
           };
@@ -520,10 +521,11 @@
       return { field: p.dataset.fileKey, file: p._files, files: p._files };
     }) : [];
   }
-  // The usual name for a file (from the server), for the name box. "" if it can't be worked out.
+  // The usual name for a file (from the server), for the name box. null if the server can't name
+  // files (then no name box is offered and the server names the file as always).
   async function fileNamePreview(ctx, table, field, id, values) {
     try { return (await C.api(ctx.key + ".fileName", { module: ctx.key, table: table, field: field, id: id || "", values: values || {} })).name || ""; }
-    catch (e) { return ""; }
+    catch (e) { return null; }
   }
   // opts: { fieldOf(key), valuesOf(key) } for pickers whose key isn't the field (e.g. one card per vehicle).
   function wireFiles(ctx, form, rec, table, opts) {
@@ -542,7 +544,8 @@
         const key = p.dataset.fileKey, field = opts.fieldOf ? opts.fieldOf(key) : key;
         const values = Object.assign(C.collect(form), opts.valuesOf ? opts.valuesOf(key) : {});
         Object.keys(values).forEach(k => { if (values[k] === "__new__") delete values[k]; });
-        const name = table ? await fileNamePreview(ctx, table, field, rec && rec.id, values) : "";
+        const name = table ? await fileNamePreview(ctx, table, field, rec && rec.id, values) : null;
+        if (name === null) { nameWrap.hidden = true; return; }
         if (!nameBox.dataset.edited) { nameBox.value = name; nameBox.dataset.usual = name; }
         nameBox.placeholder = "Name this file";
       };
