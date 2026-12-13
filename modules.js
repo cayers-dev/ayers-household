@@ -152,7 +152,7 @@
       const ro = f.readOnly || opts.readOnly;
       if (ro && !v) return "";
       // Remove sits with the file it removes (not among the Take photo / Scan / Choose file buttons).
-      return '<div class="field file-field"><label>' + label + '</label>' +
+      return '<div class="field file-field"' + (v && driveId(v) ? ' data-file-current="' + esc(driveId(v)) + '"' : "") + '><label>' + label + '</label>' +
         (v ? '<div class="file-current">' + fileHtml(ctx, v, "file-thumb") +
           (ro ? "" : '<button type="button" class="link-btn file-remove" data-file-clear="' + esc(f.name) + '" data-file-label="' + esc(f.label || f.name) + '">Remove this file</button>') + '</div>' : "") +
         (ro ? "" : filePicker(f.name, v ? "Replace" : "Add photo or file")) +
@@ -426,15 +426,54 @@
     let s2 = ""; for (let i = 0; i < all.length; i += 0x8000) s2 += String.fromCharCode.apply(null, all.subarray(i, i + 0x8000));
     return { data: btoa(s2), mimeType: "application/pdf", name: "pages.pdf", pages: n };
   }
-  // files: one File (photo or PDF) or several photos (joined into one PDF).
+  // pdf-lib (vendor/) is loaded only when files are merged.
+  let pdfLibLoading = null;
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    return pdfLibLoading || (pdfLibLoading = new Promise((resolve, reject) => {
+      const sc = document.createElement("script");
+      sc.src = "vendor/pdf-lib.min.js?v=1.17.1";
+      sc.onload = () => window.PDFLib ? resolve(window.PDFLib) : reject(new Error("The PDF tool didn't load."));
+      sc.onerror = () => { pdfLibLoading = null; reject(new Error("The PDF tool didn't load – check your connection and try again.")); };
+      document.head.appendChild(sc);
+    }));
+  }
+  const b64Bytes = b64 => { const bin = atob(b64), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; };
+  const bytesB64 = a => { let s = ""; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+  // The current file (photo or PDF) followed by the new ones, as one PDF.
+  async function mergeIntoCurrent(ctx, currentId, files) {
+    const PDF = await loadPdfLib();
+    const out = await PDF.PDFDocument.create();
+    const addPdf = async bytes => { const src = await PDF.PDFDocument.load(bytes, { ignoreEncryption: true }); (await out.copyPages(src, src.getPageIndices())).forEach(pg => out.addPage(pg)); };
+    const addPhoto = async file => {
+      const p = await prepareFile(file);
+      if (p.mimeType === "application/pdf") return addPdf(b64Bytes(p.data));
+      const img = await out.embedJpg(b64Bytes(p.data)), W = 612, H = Math.round(612 * img.height / img.width);
+      out.addPage([W, H]).drawImage(img, { x: 0, y: 0, width: W, height: H });
+    };
+    const cur = (await C.api(ctx.key + ".file", { fileId: currentId })).file;
+    if (cur.mimeType === "application/pdf") await addPdf(b64Bytes(cur.data));
+    else await addPhoto(new File([b64Bytes(cur.data)], cur.name || "current", { type: cur.mimeType }));
+    for (const f of files) {
+      if (f.type === "application/pdf") await addPdf(new Uint8Array(await f.arrayBuffer()));
+      else await addPhoto(f);
+    }
+    return { data: bytesB64(await out.save()), mimeType: "application/pdf", name: "merged.pdf", pages: out.getPageCount() };
+  }
+  // files: one File (photo or PDF) or several photos (joined into one PDF). A pick marked "merge"
+  // is added to the record's current file (one PDF); otherwise it replaces it.
   async function uploadFile(ctx, table, id, field, files) {
     files = Array.isArray(files) ? files : [files];
-    const f = files.length > 1 ? await photosToPdf(files) : await prepareFile(files[0]);
+    const merge = files[0]._mode === "merge" && files[0]._current;
+    if (merge) C.busy(true);
+    let f;
+    try { f = merge ? await mergeIntoCurrent(ctx, files[0]._current, files) : files.length > 1 ? await photosToPdf(files) : await prepareFile(files[0]); }
+    finally { if (merge) C.busy(false); }
     C.busy(true);
     try {
       const r = await C.api(ctx.key + ".upload", { module: ctx.key, table: table, id: id, field: field, file: f, name: files[0]._saveName || "", reload: true });
       if (r.moduleData && ctx.applyData) ctx.applyData(r.moduleData);
-      toast(files.length > 1 ? "Saved as one PDF (" + files.length + " pages)" : "File saved");
+      toast(merge ? "Added to the current file – now " + f.pages + (f.pages === 1 ? " page" : " pages") : files.length > 1 ? "Saved as one PDF (" + files.length + " pages)" : "File saved");
       C.render();
       return r;
     } finally { C.busy(false); }
@@ -520,6 +559,9 @@
     return form ? $$(".file-pick", form).filter(p => p._files && p._files.length).map(p => {
       const box = p.querySelector("[data-file-name]");
       if (p._kind !== "choose" && box) p._files[0]._saveName = box.dataset.edited && box.value.trim() ? box.value.trim() : "";
+      const holder = p.closest("[data-file-current]");
+      p._files[0]._mode = holder ? p._mode || "replace" : "";
+      p._files[0]._current = holder ? holder.dataset.fileCurrent : "";
       return { field: p.dataset.fileKey, file: p._files, files: p._files };
     }) : [];
   }
@@ -555,26 +597,41 @@
       const show = () => {
         const n = (p._files || []).length, s = p.querySelector(".file-picked"), l = p.querySelector(".file-btn-l");
         const pages = p._kind === "scan" && n ? (p._files[0]._pages || 1) : 0;
-        s.textContent = !n ? "" : p._kind === "photo" ? "Photo taken (saved with the form)" :
-          p._kind === "scan" ? "Scan · " + pages + (pages === 1 ? " page" : " pages") + " – PDF (saved with the form)" :
-          n === 1 ? p._files[0].name + " (saved with the form)" : n + " pages – saved as one PDF";
+        const how = p._mode === "merge" ? " – added to the current file when you save" : p._mode === "replace" ? " – replaces the current file when you save" : "";
+        s.textContent = !n ? "" : (p._kind === "photo" ? "Photo taken" + (how || " (saved with the form)") :
+          p._kind === "scan" ? "Scan · " + pages + (pages === 1 ? " page" : " pages") + (how ? how : " – PDF (saved with the form)") :
+          n === 1 ? p._files[0].name + (how || " (saved with the form)") : n + " pages" + (how || " – saved as one PDF"));
         p.querySelector(".file-reset").hidden = !n;
         l.textContent = n && p._kind === "choose" ? "+ Add page" : "Choose file";
       };
-      p.addEventListener("change", e => {
+      p.addEventListener("change", async e => {
         const i = e.target;
         if (!i.matches("input[type=file]") || !i.files || !i.files.length) return;
         const kind = i.hasAttribute("data-file-photo") ? "photo" : i.hasAttribute("data-file-scanned") ? "scan" : "choose";
         const picked = Array.from(i.files);
         if (kind === "scan") picked.forEach(f => { f._pages = i._pages || 1; });
+        // The entry already has a file (only one can be kept): add these pages to it, or replace it?
+        const holder = p.closest("[data-file-current]");
+        const adding = kind === "choose" && p._kind === "choose" && (p._files || []).length;
+        if (holder && !adding) {
+          const what = ((holder.querySelector("label") || {}).textContent || "file").trim().toLowerCase();
+          i.value = "";
+          const choice = await chooseSheet({ title: "Keep the current " + what + "?",
+            message: "This entry can hold one file and already has a " + what + ". Add the new " + (kind === "photo" ? "photo" : kind === "scan" ? "scan" : "file") +
+              " to it (both kept, as one PDF), or replace it? A replaced file stays in Drive.",
+            choices: [{ value: "merge", label: "Add to the current " + what, primary: true }, { value: "replace", label: "Replace the current " + what }, { value: "cancel", label: "Cancel" }] });
+          if (choice !== "merge" && choice !== "replace") return;
+          p._mode = choice;
+        }
         // Take photo and Scan replace what was there; Choose file adds pages to earlier chosen files.
         p._files = kind === "choose" && p._kind === "choose" ? (p._files || []).concat(picked) : picked;
         p._kind = kind;
         i.value = "";
         show();
         offerName(kind);
+        if (p._mode === "merge" && nameWrap) p.querySelector(".file-ext").textContent = ".pdf";
       });
-      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; show(); if (nameWrap) nameWrap.hidden = true; });
+      p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; p._mode = ""; show(); if (nameWrap) nameWrap.hidden = true; });
     });
     $$("[data-file-clear]", form).forEach(b => b.addEventListener("click", async () => {
       if (!rec) return;
