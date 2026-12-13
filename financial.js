@@ -13,6 +13,7 @@
   const fin = { data: null, loading: false, error: "", days: null, allHistory: {}, report: null, reportYear: null, reportLoading: false, openRows: {}, method: {}, open: {}, acctView: (() => { try { return Object.assign({ who: "", sort: "name", hideZero: false }, JSON.parse(localStorage.getItem("hh_fin_acctview") || "{}")); } catch (e) { return { who: "", sort: "name", hideZero: false }; } })(),
     buSort: (() => { try { return localStorage.getItem("hh_fin_busort") || "name"; } catch (e) { return "name"; } })(),
     paidDays: (() => { try { return Number(localStorage.getItem("hh_fin_paiddays")) || 30; } catch (e) { return 30; } })(),
+    paidFrom: (() => { try { return localStorage.getItem("hh_fin_paidfrom") || ""; } catch (e) { return ""; } })(),
     balShut: (() => { try { return JSON.parse(localStorage.getItem("hh_fin_balshut") || "{}") || {}; } catch (e) { return {}; } })() };
   const IC = {
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
@@ -815,21 +816,41 @@
     const days = PAID_DAYS.indexOf(Number(fin.paidDays)) !== -1 ? Number(fin.paidDays) : 30;
     const from = M.isoDay(new Date(M.parseIso(today).getTime() - days * 86400000));
     const paidOn = e => String(e["Paid Date"] || e["Due Date"] || "").slice(0, 10);
-    const list = rows("entries").filter(e => e["Status"] === "Paid" && paidOn(e) >= from && paidOn(e) <= today)
+    // Paid from: the bill's account (or its card's account); filter by a whole institution or one account.
+    const acctOf = e => { const b = byId("bills", e["Bill ID"]) || {}; if (b["Account ID"]) return b["Account ID"]; const c = byId("cards", b["Card ID"]); return c ? c["Account ID"] || "" : ""; };
+    const instOf = aid => (byId("accounts", aid) || {})["Institution ID"] || "";
+    const inRange = rows("entries").filter(e => e["Status"] === "Paid" && paidOn(e) >= from && paidOn(e) <= today);
+    const pf = fin.paidFrom || "";
+    const pick = e => { const a = acctOf(e); return !pf || (pf === "none" ? !a : pf.indexOf("i:") === 0 ? instOf(a) === pf.slice(2) : a === pf.slice(2)); };
+    const list = inRange.filter(pick)
       .sort((a, b) => paidOn(b).localeCompare(paidOn(a)) || String((byId("bills", a["Bill ID"]) || {})["Name"]).localeCompare(String((byId("bills", b["Bill ID"]) || {})["Name"])));
     const mdY = d => { const x = String(d || "").slice(0, 10); return x.length === 10 ? x.slice(5, 7) + "/" + x.slice(8, 10) + "/" + x.slice(2, 4) : ""; };
     const amt = v => v === "" || v === null || v === undefined ? "" : (Math.round(Number(v) * 100) / 100).toFixed(2);
     const row = e => {
-      const b = byId("bills", e["Bill ID"]) || {}, edit = can("entries", "edit", e);
+      const b = byId("bills", e["Bill ID"]) || {}, edit = can("entries", "edit", e), a = acctOf(e);
       return '<div class="fin-bu-row fin-pa-row" data-id="' + esc(e["Entry ID"]) + '"><div class="fin-bu-name"><b>' + esc(b["Name"] || "Deleted bill") + '</b><span>' +
-          esc(["Paid " + mdY(paidOn(e)), "Due " + mdY(e["Due Date"]), b["Autopay"] === true ? "Autopay" : ""].filter(Boolean).join(" · ")) + '</span></div>' +
+          esc(["Paid " + mdY(paidOn(e)), "Due " + mdY(e["Due Date"]), b["Autopay"] === true ? "Autopay" : ""].filter(Boolean).join(" · ")) + '</span>' +
+          (a ? '<span>' + esc([aname(a), iname(instOf(a))].filter(Boolean).join(" · ")) + '</span>' : "") + '</div>' +
         '<div class="fin-bu-in">' + (edit ? '<label><span class="sr-only">Amount paid for ' + esc(b["Name"] || "") + '</span><input type="number" step="0.01" min="0" inputmode="decimal" value="' + esc(amt(e["Amount"])) + '" data-pa="amt" data-orig="' + esc(amt(e["Amount"])) + '"></label>'
           : '<span class="fin-pa-ro">' + esc(money(e["Amount"])) + '</span>') + '</div></div>';
     };
-    const html = '<div class="fin-view-bar"><label><span>Paid in the last</span><select data-fin-pa-days>' + PAID_DAYS.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + n + ' days</option>').join("") + '</select></label>' +
+    // Filter choices: each institution (all its accounts) with its accounts under it, from the bills paid in this range.
+    const used = {}; let noAcct = false;
+    inRange.forEach(e => { const a = acctOf(e); if (a) used[a] = true; else noAcct = true; });
+    if (pf.indexOf("a:") === 0) used[pf.slice(2)] = true;
+    const insts = {};
+    Object.keys(used).forEach(a => { const i = instOf(a); (insts[i] = insts[i] || []).push(a); });
+    if (pf.indexOf("i:") === 0 && !insts[pf.slice(2)]) insts[pf.slice(2)] = [];
+    const iname = i => instName(i) || "No institution", aname = a => (byId("accounts", a) || {})["Nickname"] || a;
+    const opt = (v, label) => '<option value="' + esc(v) + '"' + (v === pf ? " selected" : "") + '>' + esc(label) + '</option>';
+    const fromSel = '<label><span>Paid from</span><select data-fin-pa-from><option value="">All accounts</option>' +
+      Object.keys(insts).sort((x, y) => M.dropCmp(iname(x), iname(y))).map(i => '<optgroup label="' + esc(iname(i)) + '">' + opt("i:" + i, "All " + iname(i)) +
+        insts[i].sort((x, y) => M.dropCmp(aname(x), aname(y))).map(a => opt("a:" + a, aname(a))).join("") + '</optgroup>').join("") +
+      (noAcct || pf === "none" ? opt("none", "No account set") : "") + '</select></label>';
+    const html = '<div class="fin-view-bar fin-pa-bar"><label><span>Paid in the last</span><select data-fin-pa-days>' + PAID_DAYS.map(n => '<option value="' + n + '"' + (n === days ? " selected" : "") + '>' + n + ' days</option>').join("") + '</select></label>' + fromSel +
         '<span class="hint">' + esc(plural(list.length, "payment")) + '</span></div>' +
       '<p class="hint">Change any amount to what was actually paid, then save them all at once.</p>' +
-      '<div class="card fin-bu">' + (list.map(row).join("") || '<div class="empty">No bills paid in the last ' + days + ' days.</div>') + '</div>' +
+      '<div class="card fin-bu">' + (list.map(row).join("") || '<div class="empty">No bills paid in the last ' + days + ' days' + (pf ? ' from that account' : '') + '.</div>') + '</div>' +
       (list.some(e => can("entries", "edit", e)) ? '<div class="actions"><button class="btn primary" data-fin="pa-save">Save amounts</button><a class="btn" href="#/financial/bills">Cancel</a></div>' : "");
     return { title: "Update paid amounts", back: true, html: html };
   }
@@ -1384,9 +1405,11 @@
     const t = e.target;
     if (!t || !t.matches || C.parseRoute().name !== "financial") return;
     if (t.matches("[data-fin='days']")) { fin.days = +t.value; C.render(); }
-    if (t.matches("[data-fin-pa-days]")) {
-      if ($$(".fin-pa-row [data-pa]").some(i => i.value.trim() !== i.dataset.orig) && !(await M.confirmSheet({ title: "Discard changes?", message: "Amounts you've changed here aren't saved yet. Show a different range anyway?", submitLabel: "Discard", danger: true }))) { t.value = String(fin.paidDays); return; }
-      fin.paidDays = Number(t.value) || 30; try { localStorage.setItem("hh_fin_paiddays", String(fin.paidDays)); } catch (x) { /* storage off */ }
+    if (t.matches("[data-fin-pa-days], [data-fin-pa-from]")) {
+      const days = t.matches("[data-fin-pa-days]");
+      if ($$(".fin-pa-row [data-pa]").some(i => i.value.trim() !== i.dataset.orig) && !(await M.confirmSheet({ title: "Discard changes?", message: "Amounts you've changed here aren't saved yet. Show different payments anyway?", submitLabel: "Discard", danger: true }))) { t.value = days ? String(fin.paidDays) : fin.paidFrom; return; }
+      if (days) { fin.paidDays = Number(t.value) || 30; try { localStorage.setItem("hh_fin_paiddays", String(fin.paidDays)); } catch (x) { /* storage off */ } }
+      else { fin.paidFrom = t.value; try { localStorage.setItem("hh_fin_paidfrom", t.value); } catch (x) { /* storage off */ } }
       C.render();
     }
     if (t.matches("[data-fin-bu-sort]")) {
