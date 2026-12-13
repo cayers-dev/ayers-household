@@ -5,10 +5,8 @@
 // Areas (set per person on Permissions):
 //   vehicles   vehicle details, features, license plates, places (dealers, shops...)
 //   service    service visits and their lines, odometer readings, service intervals
-//   insurance  insurance policies and cards, registration renewals
-//   claims     accident claims: accident details, other parties, insurers and adjusters, repair,
-//              rental, a money ledger (costs and payments), checklist, communication log and
-//              documents / photos. The policy fills in from the vehicle's insurance card.
+//   insurance  registration renewals (insurance policies, ID cards and accident claims are in the
+//              Insurance module; Vehicles shows each vehicle's current card and its claims)
 //
 // Service visit = one ID (date, mileage, shop, receipt) with several lines. Each line
 // is a service (category → action, cost, optional follow-up) or a Tax / Shipping line.
@@ -27,17 +25,14 @@ const VEHICLES_SPREADSHEET_ID = "1spX9TvEBZmgMldih9K_x_izrpjTB18mKXpfdYVZzNt4";
 const VEHICLES_FOLDERS = {
    registrations: { id: "1RCdJQw1pPYYIUYcb6F3SdHD8oB7_4DHf", label: "Registration" },
    visits:        { id: "1019YLLp3e4fwLuXRiKAo7u1ZkSNx5-Ii", label: "Receipt" },
-   vehicles:      { id: "17FwfscbZdCHm-N6ZJXCEdXF9BxUT3tzn", label: "Photo" },
-   cdocs:         { id: "1aGJBZEa1adhQtPOr5Iumb0Et1J2l1amg", label: "Document" },
-   clog:          { id: "1aGJBZEa1adhQtPOr5Iumb0Et1J2l1amg", label: "Communication" }
+   vehicles:      { id: "17FwfscbZdCHm-N6ZJXCEdXF9BxUT3tzn", label: "Photo" }
 };
-const VEH_CLAIM_CLOSED = ["Closed", "Total loss", "Denied", "Withdrawn"];
 
 function vehiclesDef_() {
    return {
       key: "vehicles",
       name: "Vehicles",
-      areas: ["vehicles", "service", "insurance", "claims"],
+      areas: ["vehicles", "service", "insurance"],
       tables: {
          vehicles: { tab: "Vehicles", label: "Vehicles", id: "Vehicle ID", prefix: "VEH-", kind: "record", area: "vehicles",
             title: r => vehName_(r),
@@ -186,108 +181,8 @@ function vehiclesDef_() {
                { name: "Task For", label: "Task for", type: "user", hint: "Blank = household task (anyone can do it)" },
                { name: "Task Done", label: "Renewal task done", type: "bool", readOnly: true }
             ] },
-         claims: { tab: "Claims", label: "Accident Claims", id: "Claim ID", prefix: "CLM-", kind: "record", area: "claims",
-            title: (r, def) => vehVehicleName_(def, r["Vehicle ID"]) + " · " + vehNiceDate_(vehIso_(r["Accident Date"])),
-            fields: [
-               { name: "Vehicle ID", label: "Vehicle", type: "ref", ref: "vehicles", required: true },
-               { name: "Accident Date", type: "date", required: true },
-               { name: "Accident Time", type: "time" },
-               { name: "Location", type: "text" },
-               { name: "Driver", type: "user", hint: "Starts as the vehicle's primary driver" },
-               { name: "Description", label: "What happened", type: "longtext" },
-               { name: "Damage", label: "Damage", type: "longtext" },
-               { name: "Injuries", type: "bool" },
-               { name: "Fault", type: "choice", options: ["Unknown", "Us", "Them", "Shared"], default: "Unknown" },
-               { name: "Status", type: "list", list: "Claim Status", required: true, default: "Accident" },
-               { name: "Police Agency", type: "text" },
-               { name: "Police Report", label: "Police report #", type: "text" },
-               { name: "Officer", type: "text" },
-               { name: "Claim With", type: "choice", options: ["Ours", "Theirs", "Both"], default: "Ours" },
-               { name: "Repair Through", label: "Repair paid through", type: "choice", options: ["Our insurance", "Their insurance", "Self"],
-                 hint: "Our insurance gets the repair started even when they're at fault; our insurer then recovers it from theirs" },
-               { name: "Recovery", label: "Recovery from their insurer", type: "choice", options: ["Not started", "Requested", "In progress", "Recovered", "Partly recovered", "Not needed"],
-                 hint: "When our insurer paid but they're at fault: our insurer collects from theirs and our deductible comes back" },
-               { name: "Policy ID", label: "Our policy", type: "xref", module: "insurance", table: "policies", hint: "Fills in from Insurance: the vehicle's auto policy on the accident date" },
-               { name: "Our Claim Number", label: "Our claim #", type: "text" },
-               { name: "Deductible", type: "money" },
-               { name: "Our Adjuster", type: "text" },
-               { name: "Our Adjuster Phone", type: "phone" },
-               { name: "Our Adjuster Email", type: "text" },
-               { name: "Their Insurer", type: "text" },
-               { name: "Their Claim Number", label: "Their claim #", type: "text" },
-               { name: "Their Adjuster", type: "text" },
-               { name: "Their Adjuster Phone", type: "phone" },
-               { name: "Their Adjuster Email", type: "text" },
-               { name: "Shop", label: "Body shop", type: "ref", ref: "places" },
-               { name: "Estimate", type: "money" },
-               { name: "Supplements", type: "money", hint: "Added to the estimate later" },
-               { name: "Repair Cost", label: "Final repair cost", type: "money" },
-               { name: "Drop Off Date", type: "date" },
-               { name: "Expected Pickup", label: "Expected pick-up", type: "date" },
-               { name: "Pickup Date", label: "Picked up", type: "date" },
-               { name: "Rental Company", type: "ref", ref: "places" },
-               { name: "Rental Start", type: "date" },
-               { name: "Rental End", label: "Rental return", type: "date" },
-               { name: "Rental Rate", label: "Rental daily rate", type: "money" },
-               { name: "Rental Covered", label: "Covered per day", type: "money" },
-               { name: "Rental Max Days", label: "Max days covered", type: "number" },
-               { name: "Rental Paid By", type: "choice", options: ["Ours", "Theirs", "Self"], hint: "Self = insurance isn't covering the rental" },
-               { name: "Checklist", type: "text", readOnly: true },
-               { name: "Follow Up Date", label: "Next follow-up", type: "date" },
-               { name: "Follow Up Done", type: "bool" },
-               { name: "Closed Date", type: "date", readOnly: true },
-               { name: "Notes", type: "longtext" }
-            ] },
-         cparties: { tab: "Claim Parties", label: "Claim Parties", id: "Party ID", prefix: "PTY-", kind: "record", area: "claims", hardDelete: true,
-            title: r => r["Name"],
-            fields: [
-               { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "Role", type: "choice", options: ["Other driver", "Vehicle owner", "Passenger", "Witness", "Other"], addTo: "Claim Party Role", required: true, default: "Other driver" },
-               { name: "Name", type: "text", required: true },
-               { name: "Phone", type: "phone" },
-               { name: "Email", type: "text" },
-               { name: "Insurer", type: "text" },
-               { name: "Policy Number", label: "Policy #", type: "text" },
-               { name: "Claim Number", label: "Their claim #", type: "text" },
-               { name: "Vehicle", label: "Their vehicle", type: "text", hint: "Year, make, model, color" },
-               { name: "Plate", type: "text" },
-               { name: "Notes", type: "text" }
-            ] },
-         cmoney: { tab: "Claim Money", label: "Claim Money", id: "Money ID", prefix: "CMY-", kind: "record", area: "claims", hardDelete: true,
-            title: r => r["Kind"] + " " + r["Category"],
-            fields: [
-               { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "Date", type: "date", required: true },
-               { name: "Kind", type: "choice", options: ["Cost", "Payment received"], required: true, default: "Cost" },
-               { name: "Category", type: "list", list: "Claim Money", required: true },
-               { name: "Amount", type: "money", required: true },
-               { name: "Who", label: "Paid to / received from", type: "choice", options: ["Our insurer", "Their insurer", "Other party", "Body shop", "Rental company", "Tow company", "Other"], addTo: "Claim Money From" },
-               { name: "Reimbursable", label: "We should be paid back", type: "bool", hint: "Costs only: counts toward what's still owed to us" },
-               { name: "Notes", type: "text" }
-            ] },
-         clog: { tab: "Claim Log", label: "Claim Log", id: "Log ID", prefix: "CLG-", kind: "record", area: "claims",
-            title: r => [r["Type"], r["With"]].filter(Boolean).join(" · "),
-            fields: [
-               { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "When", type: "datetime", required: true },
-               { name: "Type", type: "list", list: "Claim Contact Type", required: true, default: "Phone" },
-               { name: "With", label: "Who", type: "text", hint: "e.g. adjuster, body shop, other driver" },
-               { name: "Summary", type: "longtext", required: true },
-               { name: "Follow Up Date", type: "date" },
-               { name: "Follow Up Done", type: "bool" },
-               { name: "Files", label: "Files", type: "file" }
-            ] },
-         cdocs: { tab: "Claim Documents", label: "Claim Documents", id: "Document ID", prefix: "CDC-", kind: "record", area: "claims",
-            title: r => r["Type"] + (r["Date"] ? " " + vehNiceDate_(vehIso_(r["Date"])) : ""),
-            fields: [
-               { name: "Claim ID", label: "Claim", type: "ref", ref: "claims", required: true },
-               { name: "Type", type: "list", list: "Claim Document Type", required: true, default: "Damage photo" },
-               { name: "Date", type: "date" },
-               { name: "File", label: "Photo or file", type: "file" },
-               { name: "Notes", type: "text" }
-            ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "vehicles",
-            listAreas: { "Service Category": "service", "Part": "service", "Claim Status": "claims", "Claim Checklist": "claims", "Claim Money": "claims", "Claim Document Type": "claims", "Claim Contact Type": "claims", "Claim Party Role": "claims", "Claim Money From": "claims" },
+            listAreas: { "Service Category": "service", "Part": "service" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },
@@ -295,11 +190,8 @@ function vehiclesDef_() {
                { name: "Sort", type: "number" }
             ] }
       },
-      lists: ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Service Category", "Part",
-         "Claim Status", "Claim Checklist", "Claim Money", "Claim Document Type", "Claim Contact Type"],
+      lists: ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Service Category", "Part"],
       beforeSave: vehBeforeSave_,
-      // "Our policy" on a claim is a policy in Insurance.
-      xrefOk: (f, v) => f.module === "insurance" && typeof insuranceDef_ === "function" && modRows_(insuranceDef_(), "policies").some(p => p["Policy ID"] === v),
       afterSave: vehAfterSave_,
       afterDelete: vehAfterDelete_,
       home: vehiclesHome_,
@@ -311,9 +203,7 @@ function vehiclesDef_() {
          fileName:  { fn: vehFileName_ },
          clearFile: { fn: vehiclesClearFile_, write: true },
          followUp:  { fn: vehiclesFollowUp_, write: true },
-         setFeatures: { fn: vehiclesSetFeatures_, write: true },
-         claimCheck:  { fn: vehClaimCheck_, write: true },
-         claimFollowUp: { fn: vehClaimFollowUp_, write: true }
+         setFeatures: { fn: vehiclesSetFeatures_, write: true }
       }
    };
 }
@@ -448,39 +338,11 @@ function vehBeforeSave_(tableKey, values, before, user, req) {
       // Renewal task on with no date: 45 days before the expiration date.
       if (merged["Renewal Task"] === true && !merged["Task Date"] && merged["Expires"]) values["Task Date"] = coreDate_(vehAddDays_(vehIso_(merged["Expires"]), -VEH_REG_TASK_DAYS));
    }
-   if (tableKey === "claims") {
-      const v = vehFind_(def, "vehicles", merged["Vehicle ID"]);
-      if (!before && !merged["Driver"] && v && v["Primary Driver"]) values["Driver"] = v["Primary Driver"];
-      // Our policy: the vehicle's auto policy (Insurance) that covers the accident date.
-      if (!merged["Policy ID"] && merged["Vehicle ID"] && merged["Accident Date"] && typeof insAutoPolicyOn_ === "function") {
-         try { const pid = insAutoPolicyOn_(merged["Vehicle ID"], vehIso_(merged["Accident Date"])); if (pid) values["Policy ID"] = pid; } catch (e) { console.warn("Claim policy not filled in: " + e); }
-      }
-      if (merged["Rental Start"] && merged["Rental End"] && vehIso_(merged["Rental End"]) < vehIso_(merged["Rental Start"])) throw coreError_("INVALID", "The rental return date is before the rental start.");
-      if (values["Rental Paid By"] === "Us") values["Rental Paid By"] = "Self";
-      // Repair started on our insurance while they're at fault: both insurers are involved and
-      // our insurer has to recover from theirs.
-      if ("Repair Through" in values && merged["Repair Through"] === "Our insurance" && /^(Them|Shared)$/.test(merged["Fault"])) {
-         if (merged["Claim With"] !== "Both") values["Claim With"] = "Both";
-         if (!merged["Recovery"]) values["Recovery"] = "Not started";
-      }
-      if ("Status" in values && VEH_CLAIM_CLOSED.indexOf(values["Status"]) !== -1 && !merged["Closed Date"]) values["Closed Date"] = coreDate_(vehToday_());
-      if ("Status" in values && VEH_CLAIM_CLOSED.indexOf(values["Status"]) === -1) values["Closed Date"] = "";
-   }
-   if (tableKey === "clog" && !before && !merged["When"]) values["When"] = new Date();
-   if (tableKey === "cmoney" && merged["Kind"] !== "Cost") values["Reimbursable"] = false;
    return values;
 }
 function vehAfterSave_(tableKey, id, values, before, user) {
    const def = vehiclesDef_();
    if (tableKey === "lines") vehRetotal_(def, (before && before["Visit ID"]) || values["Visit ID"]);
-   if (tableKey === "claims") {
-      modForget_(def, "claims");
-      const c = modRows_(def, "claims").find(x => x["Claim ID"] === id);
-      if (!before) vehClaimNote_(def, id, "Claim started: " + (c ? c["Status"] : "Accident"), user);
-      else if ("Status" in values && values["Status"] !== before["Status"]) vehClaimNote_(def, id, "Step: " + (before["Status"] || "(none)") + " → " + values["Status"], user);
-      vehClaimTask_(def, c, user);
-   }
-   if (tableKey === "clog") { modForget_(def, "clog"); vehClaimLogTask_(def, modRows_(def, "clog").find(x => x["Log ID"] === id), user); }
    if (tableKey === "registrations") {
       modForget_(def, "registrations");
       const r = modRows_(def, "registrations").find(x => x["Registration ID"] === id);
@@ -496,8 +358,6 @@ function vehAfterSave_(tableKey, id, values, before, user) {
 function vehAfterDelete_(tableKey, row, user) {
    const def = vehiclesDef_();
    if (tableKey === "lines") vehRetotal_(def, row["Visit ID"]);
-   if (tableKey === "claims") vehClaimTask_(def, Object.assign({}, row, { "Deleted": true }), user);
-   if (tableKey === "clog") vehClaimLogTask_(def, Object.assign({}, row, { "Deleted": true }), user);
    if (tableKey === "registrations") vehRegTask_(def, Object.assign({}, row, { "Deleted": true }), user);
 }
 // An action must belong to the line's category.
@@ -529,7 +389,7 @@ function vehRetotal_(def, visitId) {
 function vehiclesLoad_(req, user) {
    const def = vehiclesDef_();
    const see = a => coreCan_(user, "vehicles", a, "view");
-   if (!see("vehicles") && !see("service") && !see("insurance") && !see("claims")) throw coreError_("FORBIDDEN", "You don't have access to Vehicles.");
+   if (!see("vehicles") && !see("service") && !see("insurance")) throw coreError_("FORBIDDEN", "You don't have access to Vehicles.");
    modPrefetch_(def);
    const out = {
       schema: modSchema_(def), caps: modCaps_(def, user),
@@ -539,12 +399,8 @@ function vehiclesLoad_(req, user) {
       vfeatures: see("vehicles") ? modRows_(def, "vfeatures") : [], plates: see("vehicles") ? modRows_(def, "plates") : [],
       parts: see("vehicles") || see("service") ? modRows_(def, "parts") : [],
       visits: [], lines: [], odometer: [], intervals: [], registrations: [],
-      claims: [], cparties: [], cmoney: [], clog: [], cdocs: [],
-      status: {}, insCards: {}, insPolicies: {}, today: vehToday_(), loans: {}
+      status: {}, insCards: {}, insClaims: [], today: vehToday_(), loans: {}
    };
-   if (see("claims")) {
-      ["claims", "cparties", "cmoney", "clog", "cdocs"].forEach(k => out[k] = modRows_(def, k));
-   }
    // Loans on each vehicle (Financial), only for people who can see Financial ▸ Loans.
    if (typeof finVehicleLoans_ === "function") { try { out.loans = finVehicleLoans_(user); } catch (e) { console.warn("Vehicle loans: " + e); } }
    const days = Number(user.dueSoonDays) || Number(coreGetSettings_()["Due Soon Days (default)"]) || 30;
@@ -561,9 +417,13 @@ function vehiclesLoad_(req, user) {
       });
    }
    if (see("insurance")) out.registrations = modRows_(def, "registrations");
-   // Insurance (its own module): each vehicle's current auto ID card, and policy names for claims.
+   // Insurance (its own module): each vehicle's current auto ID card and its claims.
    if (typeof insVehicleCards_ === "function") {
-      try { out.insCards = insVehicleCards_(user); out.insPolicies = insPolicyLabels_(user); out.insOn = insModuleOn_("insurance"); } catch (e) { console.warn("Insurance for vehicles: " + e); }
+      try {
+         out.insCards = insVehicleCards_(user); out.insOn = insModuleOn_("insurance");
+         out.insClaims = insVehicleClaims_(user);   // each vehicle's claims (kept in Insurance)
+         out.insClaimAdd = out.insOn && coreCan_(user, "insurance", "claims", "add");
+      } catch (e) { console.warn("Insurance for vehicles: " + e); }
    }
    return out;
 }
@@ -627,15 +487,13 @@ function vehiclesSaveVisit_(req, user) {
    return { id: visitId, total: total };
 }
 
-// Default file name: "<vehicle or claim> – <what> – <date>".
+// Default file name: "<vehicle> – <what> – <date>".
 function vehFileBase_(def, req, row) {
    const t = modTableDef_(def, req.table);
-   const claim = row["Claim ID"] ? vehFind_(def, "claims", row["Claim ID"]) : null;
-   const vehId = row["Vehicle ID"] || (claim ? claim["Vehicle ID"] : "");
-   const date = req.table === "visits" || (req.table === "cdocs" && row["Date"]) ? vehIso_(row["Date"]) : vehToday_();
-   const vName = (claim ? claim["Claim ID"] + " " : "") + (vehId ? (claim ? "" : vehId + " ") + vehVehicleName_(def, vehId).replace(/\s*\(.*\)$/, "") : row[t.id]);
-   const label = req.table === "cdocs" ? (row["Type"] || "Document") : VEHICLES_FOLDERS[req.table].label;
-   return vName + " – " + label + " – " + date;
+   const vehId = row["Vehicle ID"];
+   const date = req.table === "visits" ? vehIso_(row["Date"]) : vehToday_();
+   const vName = vehId ? vehId + " " + vehVehicleName_(def, vehId).replace(/\s*\(.*\)$/, "") : row[t.id];
+   return vName + " – " + VEHICLES_FOLDERS[req.table].label + " – " + date;
 }
 function vehFileName_(req, user) {
    const def = vehiclesDef_();
@@ -727,12 +585,10 @@ function vehFollowUpTask_(def, line, visit, user) {
 // Called by Tasks when a follow-up task is ticked done (or reopened).
 function vehFollowUpDone_(lineId, done, user) {
    const def = vehiclesDef_();
-   const m = /^(claim|clog|reg):(.+)$/.exec(String(lineId));
+   const m = /^reg:(.+)$/.exec(String(lineId));
    if (m) {
-      const table = { claim: "claims", clog: "clog", reg: "registrations" }[m[1]];
-      const field = m[1] === "reg" ? "Task Done" : "Follow Up Done";
-      const r = modRows_(def, table).find(x => x[def.tables[table].id] === m[2]);
-      if (r && (r[field] === true) !== !!done) modChange_(def, table, r, { [field]: !!done }, user, m[1] === "reg" ? (done ? "Renewal task done" : "Renewal task reopened") : done ? "Follow-up done" : "Follow-up reopened");
+      const r = modRows_(def, "registrations").find(x => x["Registration ID"] === m[1]);
+      if (r && (r["Task Done"] === true) !== !!done) modChange_(def, "registrations", r, { "Task Done": !!done }, user, done ? "Renewal task done" : "Renewal task reopened");
       return;
    }
    const row = modRows_(def, "lines").find(l => l["Line ID"] === lineId);
@@ -751,14 +607,6 @@ function vehSyncAllFollowUps_(user) {
    return n;
 }
 
-// ------------------------------------------------------------
-// Accident claims: log lines, follow-up tasks, checklist
-// ------------------------------------------------------------
-function vehClaimNote_(def, claimId, text, user) {
-   modInsert_(def, "clog", { "Claim ID": claimId, "When": new Date(), "Type": "Note", "Summary": text }, user);
-   modForget_(def, "clog");
-}
-const vehClaimChecked_ = (c, item) => String(c["Checklist"] || "").split("|").map(x => x.trim()).indexOf(item) !== -1;
 // Registration renewal task (vehicles:reg:<id>): on while "Create a renewal task" is ticked.
 const VEH_REG_TASK_DAYS = 45;
 function vehRegTask_(def, r, user) {
@@ -773,56 +621,6 @@ function vehRegTask_(def, r, user) {
       }, user);
    } catch (e) { console.warn("Registration task not updated: " + e); }
 }
-function vehClaimOwner_(def, c) { const v = vehFind_(def, "vehicles", c["Vehicle ID"]) || {}; return c["Driver"] || v["Primary Driver"] || ""; }
-function vehClaimTask_(def, c, user) {
-   if (typeof tasksUpsertAuto_ !== "function" || !c) return;
-   const key = "vehicles:claim:" + c["Claim ID"];
-   try {
-      if (!c["Follow Up Date"] || c["Deleted"] || VEH_CLAIM_CLOSED.indexOf(c["Status"]) !== -1) { tasksUpsertAuto_(key, null, user); return; }
-      tasksUpsertAuto_(key, {
-         "Title": "Claim follow-up · " + vehVehicleName_(def, c["Vehicle ID"]).replace(/\s*\(.*\)$/, ""),
-         "Notes": "Accident claim " + c["Claim ID"] + " (" + c["Status"] + ")" + (c["Our Claim Number"] ? ", our claim # " + c["Our Claim Number"] : "") + ".",
-         "Assigned To": vehClaimOwner_(def, c), "Due Date": vehIso_(c["Follow Up Date"]), "Category": "Vehicles", "Source": "Vehicles " + c["Claim ID"], "Done": c["Follow Up Done"] === true
-      }, user);
-   } catch (e) { console.warn("Claim task not updated: " + e); }
-}
-function vehClaimLogTask_(def, l, user) {
-   if (typeof tasksUpsertAuto_ !== "function" || !l) return;
-   const key = "vehicles:clog:" + l["Log ID"];
-   try {
-      if (!l["Follow Up Date"] || l["Deleted"]) { tasksUpsertAuto_(key, null, user); return; }
-      const c = vehFind_(def, "claims", l["Claim ID"]) || {};
-      tasksUpsertAuto_(key, {
-         "Title": "Claim follow-up · " + vehVehicleName_(def, c["Vehicle ID"]).replace(/\s*\(.*\)$/, ""), "Notes": String(l["Summary"] || "").slice(0, 300),
-         "Assigned To": vehClaimOwner_(def, c), "Due Date": vehIso_(l["Follow Up Date"]), "Category": "Vehicles", "Source": "Vehicles " + (c["Claim ID"] || ""), "Done": l["Follow Up Done"] === true
-      }, user);
-   } catch (e) { console.warn("Claim task not updated: " + e); }
-}
-// req: { id, item, done } -> ticks a checklist item on the claim (and logs it).
-function vehClaimCheck_(req, user) {
-   const def = vehiclesDef_(), t = def.tables.claims;
-   const c = modFind_(def, "claims", req.id);
-   modRequire_(user, def, t, "edit", c);
-   const item = String(req.item || "").trim();
-   if (!modListValues_(def, "Claim Checklist").some(v => v.value === item)) throw coreError_("INVALID", "That isn't on the claim checklist.");
-   const have = String(c["Checklist"] || "").split("|").map(x => x.trim()).filter(Boolean).filter(x => x !== item);
-   if (req.done) have.push(item);
-   modChange_(def, "claims", c, { "Checklist": have.join(" | ") }, user, req.done ? "Checked: " + item : "Unchecked: " + item);
-   if (req.done) vehClaimNote_(def, c["Claim ID"], "Done: " + item, user);
-   return { done: !!req.done };
-}
-// req: { table: "claims" | "clog", id, done }
-function vehClaimFollowUp_(req, user) {
-   const def = vehiclesDef_(), table = req.table === "clog" ? "clog" : "claims";
-   const row = modFind_(def, table, req.id);
-   modRequire_(user, def, def.tables[table], "edit", row);
-   modChange_(def, table, row, { "Follow Up Done": !!req.done }, user, req.done ? "Follow-up done" : "Follow-up reopened");
-   modForget_(def, table);
-   const fresh = modRows_(def, table).find(r => r[def.tables[table].id] === req.id);
-   if (table === "claims") vehClaimTask_(def, fresh, user); else vehClaimLogTask_(def, fresh, user);
-   return { done: !!req.done };
-}
-
 // req: { vehicleId, features: [{ featureId, value }] } -> the vehicle's features become exactly these.
 // Needs edit access to the vehicle.
 function vehiclesSetFeatures_(req, user) {
@@ -860,7 +658,7 @@ function vehiclesSetFeatures_(req, user) {
 function vehiclesHome_(user, days) {
    const out = { dueSoon: [] };
    const see = a => coreCan_(user, "vehicles", a, "view");
-   if (!see("vehicles") && !see("service") && !see("insurance") && !see("claims")) return out;
+   if (!see("vehicles") && !see("service") && !see("insurance")) return out;
    const def = vehiclesDef_();
    modPrefetch_(def);
    const today = vehToday_(), horizon = vehAddDays_(today, days || 30);
@@ -892,19 +690,7 @@ function vehiclesHome_(user, days) {
          if (v["Lease End Date"] && v["Lease End Date"] <= horizon && v["Lease End Date"] >= today) { push(v, "Lease ends", v["Lease End Date"], vh); dueCount++; }
       }
    });
-   if (see("claims")) {
-      const byId = {}; active.forEach(v => byId[v["Vehicle ID"]] = v);
-      modRows_(def, "claims").filter(c => VEH_CLAIM_CLOSED.indexOf(c["Status"]) === -1 && byId[c["Vehicle ID"]]).forEach(c => {
-         const v = byId[c["Vehicle ID"]], href = "#/vehicles/claim/" + encodeURIComponent(c["Claim ID"]);
-         const ret = vehIso_(c["Rental End"]);
-         if (ret && ret <= horizon && !vehClaimChecked_(c, "Rental returned") && !c["Pickup Date"]) { push(v, "Return rental (claim " + c["Claim ID"] + ")", ret, href); dueCount++; }
-         const pick = vehIso_(c["Expected Pickup"]);
-         if (pick && !c["Pickup Date"] && pick <= horizon) { push(v, "Pick up from body shop (claim " + c["Claim ID"] + ")", pick, href); dueCount++; }
-         if (!tasksOn && c["Follow Up Date"] && c["Follow Up Done"] !== true && vehIso_(c["Follow Up Date"]) <= horizon) { push(v, "Claim follow-up (" + c["Claim ID"] + ")", vehIso_(c["Follow Up Date"]), href); dueCount++; }
-      });
-   }
-   const openClaims = see("claims") ? modRows_(def, "claims").filter(c => VEH_CLAIM_CLOSED.indexOf(c["Status"]) === -1).length : 0;
-   out.summary = active.length + (active.length === 1 ? " vehicle" : " vehicles") + (dueCount ? " · " + dueCount + " due soon" : "") + (openClaims ? " · " + openClaims + (openClaims === 1 ? " open claim" : " open claims") : "");
+   out.summary = active.length + (active.length === 1 ? " vehicle" : " vehicles") + (dueCount ? " · " + dueCount + " due soon" : "");
    return out;
 }
 
@@ -925,13 +711,7 @@ const VEH_SEED = {
       "Plate Type": ["Standard", "Personalized", "Temporary"],
       "Place Type": ["Dealership", "Service Shop", "Insurance Carrier", "DMV / Smog", "Body Shop", "Rental Car", "Towing"],
       "Service Category": ["Maintenance", "Tires", "Repair", "Inspection", "Detail/Wash", "Recall"],
-      "Part": ["Cabin Air Filter", "Engine Air Filter", "Oil Filter", "Spark Plugs", "Brake Pads – Front", "Brake Pads – Rear", "Tires", "12V Battery", "Headlight Bulbs"],
-      "Claim Status": ["Accident", "Reported", "Claim filed", "Inspection / estimate", "Approved", "In repair", "Repair complete", "Payment / reimbursement", "Closed", "Total loss", "Denied", "Withdrawn"],
-      "Claim Checklist": ["Photos taken", "Police report", "Notified our insurer", "Claim number received", "Other party's insurance info", "Adjuster assigned", "Inspection done",
-         "Estimate received", "Repair shop chosen", "Rental arranged", "Rental returned", "Repair picked up", "Deductible paid", "Payment received", "Recovered from their insurer", "Deductible / out-of-pocket reimbursed", "Claim closed"],
-      "Claim Money": ["Deductible", "Towing", "Rental (over the limit)", "Out of pocket", "Medical", "Insurance payment", "Reimbursement", "Diminished value", "Other"],
-      "Claim Document Type": ["Damage photo", "Scene photo", "Police report", "Estimate", "Invoice", "Rental agreement", "Letter / email", "Check / payment", "Other"],
-      "Claim Contact Type": ["Phone", "Email", "Letter", "In person", "Text", "Note"]
+      "Part": ["Cabin Air Filter", "Engine Air Filter", "Oil Filter", "Spark Plugs", "Brake Pads – Front", "Brake Pads – Rear", "Tires", "12V Battery", "Headlight Bulbs"]
    },
    actions: {
       "Maintenance": ["Oil Change", "Tire Rotation", "Air Filter", "Cabin Filter", "Wiper Blades", "Brake Fluid", "Coolant", "Transmission Fluid", "Spark Plugs", "Battery"],
@@ -995,7 +775,7 @@ function vehiclesSetup() {
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
    const out = [];
    const lists = [];
-   Object.keys(VEH_SEED.lists).forEach(l => VEH_SEED.lists[l].forEach((v, i) => lists.push({ "List": l, "Value": v, "Sort": /^Claim (Status|Checklist)$/.test(l) ? i + 1 : "" })));
+   Object.keys(VEH_SEED.lists).forEach(l => VEH_SEED.lists[l].forEach(v => lists.push({ "List": l, "Value": v, "Sort": "" })));
    out.push("Lists: " + modSeed_(def, "lists", lists, owner));
    const actions = [];
    Object.keys(VEH_SEED.actions).forEach(c => VEH_SEED.actions[c].forEach(a => actions.push({ "Category": c, "Action": a })));
@@ -1041,42 +821,21 @@ function vehiclesUpgrade() {
    const def = vehiclesDef_();
    modBuildTabs_(def);
    const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
-   // Dropdown values added since setup (Parts, accident claims, new place types): only the missing ones.
+   // Dropdown values added since setup (Parts, new place types): only the missing ones.
    const listed = modRows_(def, "lists", true);
    const add = [];
-   ["Part", "Place Type", "Claim Status", "Claim Checklist", "Claim Money", "Claim Document Type", "Claim Contact Type"].forEach(l => {
+   ["Part", "Place Type"].forEach(l => {
       const have = listed.filter(r => r["List"] === l).map(r => String(r["Value"]).toLowerCase());
-      VEH_SEED.lists[l].forEach((v, i) => { if (have.indexOf(v.toLowerCase()) === -1) add.push({ "List": l, "Value": v, "Sort": /^Claim (Status|Checklist)$/.test(l) ? i + 1 : "" }); });
+      VEH_SEED.lists[l].forEach(v => { if (have.indexOf(v.toLowerCase()) === -1) add.push({ "List": l, "Value": v, "Sort": "" }); });
    });
    if (add.length) modBulkInsert_(def, "lists", add, owner);
-   // Claim steps and checklist keep the seed order (a new item can land in the middle).
-   let resorted = 0;
-   if (add.length) modForget_(def, "lists");
-   ["Claim Status", "Claim Checklist"].forEach(l => modRows_(def, "lists", true).filter(r => r["List"] === l).forEach(r => {
-      const i = VEH_SEED.lists[l].map(x => x.toLowerCase()).indexOf(String(r["Value"]).toLowerCase());
-      if (i !== -1 && Number(r["Sort"]) !== i + 1) { modChange_(def, "lists", r, { "Sort": i + 1 }, owner); resorted++; }
-   }));
-   // Rental paid by "Us" is now "Self".
-   let renamed = 0;
-   modRows_(def, "claims", true).filter(r => r["Rental Paid By"] === "Us").forEach(r => { modChange_(def, "claims", r, { "Rental Paid By": "Self" }, owner); renamed++; });
-   // Accident Claims area (Permissions): starts with the roles people have on Insurance.
-   let claimsArea = "there";
-   const areas = coreSheet_(CORE_CONFIG.tabs.areas);
-   if (!coreTable_(CORE_CONFIG.tabs.areas).rows.some(r => r["Module Key"] === "vehicles" && r["Area Key"] === "claims")) {
-      coreAppendRow_(areas, { "Module Key": "vehicles", "Area Key": "claims", "Area Name": "Accident Claims", "Sort": 40, "Description": "Accident claims: parties, insurers, repair, rental, money, documents" });
-      CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
-      const perms = coreSheet_(CORE_CONFIG.tabs.perms);
-      coreGetPerms_().filter(p => p.module === "vehicles" && p.area === "insurance").forEach(p => coreAppendRow_(perms, { "User ID": p.userId, "Module Key": "vehicles", "Area Key": "claims", "Role": p.role }));
-      CORE_GRID = {}; coreCacheClear_(); CORE_PERMS = null;
-      claimsArea = "added";
-   }
    const sheet = modSs_("vehicles").getSheetByName("Vehicles");
    const hdr = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
    const old = hdr.indexOf("Wiper Sizes") + 1;
    let removed = "kept";
    if (old && sheet.getLastRow() > 1 && sheet.getRange(2, old, sheet.getLastRow() - 1, 1).getValues().every(r => String(r[0]).trim() === "")) { sheet.deleteColumn(old); removed = "removed (it was empty)"; }
    SpreadsheetApp.flush();
-   const out = "Parts and Claims tabs ready · list values added: " + add.length + " · re-sorted: " + resorted + " · rental paid by Us→Self: " + renamed + " · Accident Claims area " + claimsArea + " · old Wiper Sizes column " + (old ? removed : "not there");
+   const out = "Parts tab ready · list values added: " + add.length + " · old Wiper Sizes column " + (old ? removed : "not there");
    console.log(out);
    return out;
 }

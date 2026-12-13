@@ -1094,7 +1094,7 @@ function finReport_(def, year) {
    try { if (on("hockey")) add("Travel Hockey – expenses", modRows_(hockeyDef_(), "expenses"), "Date", "Amount"); } catch (e) { console.warn("Hockey report: " + e); }
    try { if (on("work") && typeof workDef_ === "function") add("Work – receipts", modRows_(workDef_(), "receipts"), "Date", "Total"); } catch (e) { console.warn("Work report: " + e); }
    // Accident claims: costs minus payments received (net out of pocket; negative = paid back more).
-   try { if (on("vehicles")) add("Vehicles – accident claims (net)", modRows_(vehiclesDef_(), "cmoney").map(m => ({ "Date": m["Date"], "Amount": (m["Kind"] === "Cost" ? 1 : -1) * (Number(m["Amount"]) || 0) })), "Date", "Amount"); } catch (e) { console.warn("Claims report: " + e); }
+   try { if (on("insurance") && typeof insuranceDef_ === "function") add("Insurance – claims (net)", modRows_(insuranceDef_(), "cmoney").map(m => ({ "Date": m["Date"], "Amount": (m["Kind"] === "Cost" ? 1 : -1) * (Number(m["Amount"]) || 0) })), "Date", "Amount"); } catch (e) { console.warn("Claims report: " + e); }
    // Home Maintenance & Projects: payments on invoices plus DIY receipts; maintenance costs.
    try {
       if (on("home") && typeof homeDef_ === "function") {

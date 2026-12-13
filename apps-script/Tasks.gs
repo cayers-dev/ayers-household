@@ -165,7 +165,7 @@ function tasksAfterDone_(def, row, user) {
       try { vehFollowUpDone_(key.slice(9), true, user); } catch (e) { console.warn("Vehicles follow-up not updated: " + e); }
    }
    if (/^insurance:/.test(key) && typeof insTaskDone_ === "function") {
-      try { insTaskDone_(key.slice(10), user); } catch (e) { console.warn("Insurance term not updated: " + e); }
+      try { insTaskDone_(key.slice(10), user, true); } catch (e) { console.warn("Insurance record not updated: " + e); }
    }
    if (/^pets:/.test(key) && typeof petsTaskDone_ === "function") {
       try { petsTaskDone_(key.slice(5), user); } catch (e) { console.warn("Pets entry not updated: " + e); }
@@ -273,6 +273,8 @@ function tasksComplete_(req, user) {
       tasksAfterDone_(def, modRows_(def, "tasks").find(r => r["Task ID"] === row["Task ID"]), user);
    } else if (/^vehicles:/.test(String(row["Source Key"] || "")) && typeof vehFollowUpDone_ === "function") {
       try { vehFollowUpDone_(String(row["Source Key"]).slice(9), false, user); } catch (e) { console.warn(e); }
+   } else if (/^insurance:/.test(String(row["Source Key"] || "")) && typeof insTaskDone_ === "function") {
+      try { insTaskDone_(String(row["Source Key"]).slice(10), user, false); } catch (e) { console.warn(e); }
    }
    return { done: done };
 }
