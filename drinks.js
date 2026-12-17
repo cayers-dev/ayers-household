@@ -248,7 +248,8 @@
       title: t ? "Change your rating" : locked ? "Rate · " + locked["Name"] : "Log a drink", body: body, submitLabel: "Save",
       onReady: (form, close) => {
         formEl = form;
-        M.wireFiles(ctx, form, null, "drinks");
+        // The usual file name uses the drink's name (the form's fields have no name attribute).
+        M.wireFiles(ctx, form, null, "drinks", { valuesOf: () => ({ "Name": ($("#drk_name", form).value || "").trim() }) });
         const name = $("#drk_name", form), sugg = $(".drk-sugg", form), pk = $(".drk-picked", form);
         const tried = $("[data-tried]", form);
         const showNew = on => form.querySelectorAll("[data-newdrink]").forEach(el => { el.hidden = !on; });

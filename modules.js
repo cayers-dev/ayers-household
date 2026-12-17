@@ -610,15 +610,19 @@
         if (kind === "choose") return;
         p.querySelector(".file-ext").textContent = kind === "scan" ? ".pdf" : ".jpg";
         if (nameBox.dataset.edited) return;
-        nameBox.value = ""; nameBox.placeholder = "Getting the usual name…";
+        if (!nameBox.value) nameBox.placeholder = "Getting the usual name…";
         const key = p.dataset.fileKey, field = opts.fieldOf ? opts.fieldOf(key) : key;
         const values = Object.assign(C.collect(form), opts.valuesOf ? opts.valuesOf(key) : {});
         Object.keys(values).forEach(k => { if (values[k] === "__new__") delete values[k]; });
+        const seq = p._nameSeq = (p._nameSeq || 0) + 1;
         const name = table ? await fileNamePreview(ctx, table, field, rec && rec.id, values) : null;
+        if (seq !== p._nameSeq) return;   // a newer request (the form changed) wins
         if (name === null) { nameWrap.hidden = true; return; }
         if (!nameBox.dataset.edited) { nameBox.value = name; nameBox.dataset.usual = name; }
         nameBox.placeholder = "Name this file";
       };
+      // The usual name follows the form (a name or date typed after the photo), until it's changed by hand.
+      p._refreshName = () => { if (p._kind && p._kind !== "choose" && (p._files || []).length && !nameBox.dataset.edited) offerName(p._kind); };
       if (nameBox) nameBox.addEventListener("input", () => { if (nameBox.value.trim() !== (nameBox.dataset.usual || "")) nameBox.dataset.edited = "1"; else delete nameBox.dataset.edited; });
       const show = () => {
         const n = (p._files || []).length, s = p.querySelector(".file-picked"), l = p.querySelector(".file-btn-l");
@@ -658,6 +662,12 @@
         if (p._mode === "merge" && nameWrap) p.querySelector(".file-ext").textContent = ".pdf";
       });
       p.querySelector(".file-reset").addEventListener("click", () => { p._files = []; p._kind = ""; p._mode = ""; show(); if (nameWrap) nameWrap.hidden = true; });
+    });
+    let nameTimer = null;
+    form.addEventListener("change", e => {
+      if (!e.target || !e.target.closest || e.target.closest(".file-pick")) return;
+      clearTimeout(nameTimer);
+      nameTimer = setTimeout(() => $$(".file-pick", form).forEach(p => { if (p._refreshName) p._refreshName(); }), 250);
     });
     $$("[data-file-clear]", form).forEach(b => b.addEventListener("click", async () => {
       if (!rec) return;
