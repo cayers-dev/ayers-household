@@ -61,7 +61,7 @@
   const ctx = {
     key: "vehicles",
     data: () => vh.data,
-    applyData: d => { vh.data = d; },
+    applyData: d => { vh.data = d; if (vh.regPaint) vh.regPaint(); },
     schema: t => vh.data.schema[t],
     rows: t => rows(t),
     refLabel: (t, r) => {
@@ -79,6 +79,7 @@
       switch (t) {
         case "vehicles": return vName(r);
         case "registrations": return "Registration · " + vName(vehicle(r["Vehicle ID"]));
+        case "regdocs": return r["Type"] || "Document";
         case "odometer": return miles(r["Mileage"]) + " on " + day(r["Date"]);
         case "intervals": return actionName(r["Action ID"]) + " interval";
         case "plates": return "Plate " + r["Plate"];
@@ -86,13 +87,14 @@
       }
     },
     singular: t => ({ parts: "part", vehicles: "vehicle", places: "place", features: "feature", actions: "action", plates: "license plate", odometer: "odometer reading",
-      intervals: "interval", registrations: "registration", lists: "list value" }[t] || "entry"),
+      intervals: "interval", registrations: "registration", regdocs: "document", lists: "list value" }[t] || "entry"),
     hideField: (t, name, values, row) => t === "registrations" && name === "Task Done" && !(row && row["Renewal Task"] === true),
     onFormReady: (t, form, row) => {
       if (t === "registrations") {
         const fieldOf = n => { const el = form.querySelector('[name="' + n + '"]'); return el && el.closest(".field"); };
         const body = form.querySelector(".sheet-body");
-        if (row && body) body.insertAdjacentHTML("afterbegin", '<p class="hint vh-reghint">Renewed? Use + Add on the vehicle for the new registration, so this one and its card image stay in the history.</p>');
+        if (row && body) body.insertAdjacentHTML("afterbegin", '<p class="hint vh-reghint">Renewed? Use + Add on the vehicle for the new registration, so this one and its documents stay in the history.</p>');
+        regDocsBlock(form, row, fieldOf("Notes"));
         const box = fieldOf("Renewal Task");
         if (box) box.insertAdjacentHTML("beforebegin", '<div class="vh-formhead">Renewal task</div>');
         const exp = form.querySelector('[name="Expires"]'), td = form.querySelector('[name="Task Date"]'), on = form.querySelector('[name="Renewal Task"]');
@@ -128,13 +130,92 @@
       } finally { C.busy(false); }
       toast((typeof msg === "function" ? msg(res) : msg) || "Saved");
       if (res && res.moduleData) vh.data = res.moduleData; else await load();
+      if (vh.regPaint) vh.regPaint();
       C.state.homeStale = true;
       C.render();
       return res || true;
     },
-    reload: () => load()
+    reload: () => load(),
+    // Documents picked while adding a registration are uploaded once it exists.
+    afterCreate: (t, id, values, form) => { if (t === "registrations" && form && form._regQueue && form._regQueue.length) uploadRegDocs(id, form._regQueue); }
   };
   const can = (t, op, row, values) => M.tableCan(ctx, t, op, row, values);
+
+  // ------------------------------------------------------------------
+  // Registration documents (card, renewal notice…): each its own file, listed in the registration form.
+  // ------------------------------------------------------------------
+  const regDocs = rid => rows("regdocs").filter(d => d["Registration ID"] === rid).sort((a, b) =>
+    (a["Type"] === "Registration card" ? 0 : 1) - (b["Type"] === "Registration card" ? 0 : 1) ||
+    String(a["Document ID"]).localeCompare(String(b["Document ID"]), undefined, { numeric: true }));
+  const PDF_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>';
+  function regDocsBlock(form, row, before) {
+    const rid = row ? row["Registration ID"] : "";
+    const canAdd = can("regdocs", "add", null, rid ? { "Registration ID": rid } : {}) || (!row && can("registrations", "add"));
+    const box = document.createElement("div");
+    box.className = "field vh-regdocs";
+    box.innerHTML = '<label>Documents</label><div class="card list vh-rd-list"></div>' +
+      (canAdd ? '<button type="button" class="link-btn" data-rd-add>+ Add document</button>' : "");
+    if (before) before.before(box); else form.querySelector(".sheet-body").appendChild(box);
+    form._regQueue = [];
+    const list = box.querySelector(".vh-rd-list");
+    const paint = () => {
+      if (!document.body.contains(box)) { if (vh.regPaint === paint) vh.regPaint = null; return; }
+      const docs = rid ? regDocs(rid) : [];
+      list.innerHTML = docs.map(d => '<div class="list-item vh-rd" data-rd-id="' + esc(d["Document ID"]) + '">' +
+          (d["File"] ? M.fileHtml(ctx, d["File"], "thumb") : '<span class="thumb">' + PDF_ICON + '</span>') +
+          '<div class="body"><div class="title">' + esc(d["Type"] || "Document") + '</div><div class="sub">' + esc(d["File"] ? (d["Notes"] || "Tap the picture to open") : "No file yet") + '</div></div>' +
+          (can("regdocs", "edit", d) ? '<button type="button" class="link-btn" data-rd-edit="' + esc(d["Document ID"]) + '">Edit</button>' : "") + '</div>').join("") +
+        form._regQueue.map((q, i) => '<div class="list-item vh-rd"><span class="thumb">' + PDF_ICON + '</span><div class="body"><div class="title">' + esc(q.kind) + '</div><div class="sub">' +
+          esc(q.files.length === 1 ? q.files[0].name || "1 file" : q.files.length + " files") + ' – uploaded when you tap Add</div></div>' +
+          '<button type="button" class="link-btn" data-rd-unqueue="' + i + '">Remove</button></div>').join("") ||
+        '<div class="empty">No documents yet.</div>';
+    };
+    // A PDF can't show as a picture: show a document icon that still opens it.
+    list.addEventListener("error", e => {
+      const img = e.target;
+      if (!img || img.tagName !== "IMG" || !/^blob:/.test(img.src || "")) return;
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "thumb vh-rd-pdf"; b.dataset.fileOpen = img.dataset.fileOpen; b.setAttribute("aria-label", "Open PDF"); b.innerHTML = PDF_ICON;
+      img.replaceWith(b);
+    }, true);
+    box.addEventListener("click", async e => {
+      const add = e.target.closest("[data-rd-add]"), ed = e.target.closest("[data-rd-edit]"), un = e.target.closest("[data-rd-unqueue]");
+      if (ed) M.recordForm(ctx, "regdocs", ed.dataset.rdEdit, { hide: ["Registration ID"] });
+      if (un) { form._regQueue.splice(Number(un.dataset.rdUnqueue), 1); paint(); }
+      if (!add) return;
+      const kinds = M.listOptions(ctx, "Registration Document");
+      const got = await M.addMedia({ title: "Add document", kinds: kinds, kind: kinds.indexOf("Registration card") !== -1 ? "Registration card" : kinds[0], kindLabel: "Document type",
+        previewName: rid ? k => C.api("vehicles.fileName", { module: "vehicles", table: "regdocs", field: "File", values: { "Registration ID": rid, "Type": k } }).then(r => r.name).catch(() => null) : null });
+      if (!got || !got.files || !got.files.length) return;
+      const g = { kind: got.kind, files: got.files, name: got.name || "" };
+      if (rid) await uploadRegDocs(rid, [g]);
+      else { form._regQueue.push(g); paint(); }
+    });
+    vh.regPaint = paint;
+    paint();
+  }
+  // Each file becomes its own document entry.
+  async function uploadRegDocs(rid, groups) {
+    const all = [];
+    groups.forEach(g => g.files.forEach(f => all.push({ kind: g.kind, file: f, name: g.files.length === 1 ? g.name || "" : "" })));
+    let added = 0, lastErr = "";
+    C.busy(true);
+    try {
+      for (const x of all) {
+        try {
+          const ready = await M.prepareFile(x.file);
+          const id = (await C.api("modAdd", { module: "vehicles", table: "regdocs", values: { "Registration ID": rid, "Type": x.kind } })).id;
+          const r = await C.api("vehicles.upload", { module: "vehicles", table: "regdocs", id: id, field: "File", file: ready, name: x.name, reload: true });
+          if (r.moduleData) ctx.applyData(r.moduleData);
+          added++;
+        } catch (err) { lastErr = err.message; }
+      }
+    } finally { C.busy(false); }
+    C.state.homeStale = true;
+    C.render();
+    if (added === all.length) toast(added === 1 ? "Document added" : added + " documents added");
+    else toast(added + " of " + all.length + " documents added" + (lastErr ? " (" + lastErr + ")" : "") + ". Tap + Add document to try the rest again.", true);
+  }
 
   // ------------------------------------------------------------------
   // Service visit form: visit details + lines (category → action, cost, follow-up), Tax and Shipping
@@ -435,10 +516,12 @@
       : '<div class="card"><div class="empty">No current auto policy covers this vehicle. Add it to a policy in <a href="#/insurance">Insurance</a>.</div></div>';
     const allRegs = rows("registrations").filter(r => r["Vehicle ID"] === vid).sort((a, b) => String(b["Expires"]).localeCompare(String(a["Expires"])));
     const regs = vh.pastRegs ? allRegs : allRegs.slice(0, 1);
-    const regRow = r => '<div class="list-item" role="button" tabindex="0" data-mod-edit="registrations" data-id="' + esc(r["Registration ID"]) + '">' + (r["Card"] ? M.fileHtml(ctx, r["Card"], "thumb") : '<span class="thumb">' + IC.flag + '</span>') +
+    const regRow = r => { const docs = regDocs(r["Registration ID"]), pic = docs.find(d => d["File"]);
+      return '<div class="list-item" role="button" tabindex="0" data-mod-edit="registrations" data-id="' + esc(r["Registration ID"]) + '">' + (pic ? M.fileHtml(ctx, pic["File"], "thumb") : '<span class="thumb">' + IC.flag + '</span>') +
       '<div class="body"><div class="title">Expires ' + esc(day(r["Expires"])) + '</div><div class="sub">' + esc([r["Fee"] !== "" && r["Fee"] != null ? M.money(r["Fee"]) + " total" : "", r["Taxable Fee"] !== "" && r["Taxable Fee"] != null ? M.money(r["Taxable Fee"]) + " taxable" : "", r["Paid Date"] ? "Paid " + day(r["Paid Date"]) : ""].filter(Boolean).join(" · ")) + '</div>' +
+      (docs.length ? '<div class="sub">' + esc(docs.map(d => d["Type"]).join(", ")) + '</div>' : "") +
       (r["Renewal Task"] === true && r["Task Date"] ? '<div class="sub">Renewal task ' + esc(day(r["Task Date"])) + (r["Task Done"] === true ? " · done" : "") + '</div>' : "") + '</div>' +
-      (r["Expires"] < today ? '<span class="pill vh-over">Expired</span>' : "") + '</div>';
+      (r["Expires"] < today ? '<span class="pill vh-over">Expired</span>' : "") + '</div>'; };
     return (showIns ? section("Insurance", insHtml) : "") +
       (!see("insurance") ? "" : section("Registration", '<div class="card list">' + (regs.map(regRow).join("") || '<div class="empty">No registrations yet.</div>') + '</div>' +
         (allRegs.length > 1 ? '<label class="check vh-pasttoggle"><input type="checkbox" data-vh="pastregs"' + (vh.pastRegs ? " checked" : "") + '> Show past registrations (' + (allRegs.length - 1) + ')</label>' : ""),

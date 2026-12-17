@@ -23,7 +23,7 @@
 
 const VEHICLES_SPREADSHEET_ID = "1spX9TvEBZmgMldih9K_x_izrpjTB18mKXpfdYVZzNt4";
 const VEHICLES_FOLDERS = {
-   registrations: { id: "1RCdJQw1pPYYIUYcb6F3SdHD8oB7_4DHf", label: "Registration" },
+   regdocs:       { id: "1RCdJQw1pPYYIUYcb6F3SdHD8oB7_4DHf", label: "Registration" },   // named by the document type
    visits:        { id: "1019YLLp3e4fwLuXRiKAo7u1ZkSNx5-Ii", label: "Receipt" },
    vehicles:      { id: "17FwfscbZdCHm-N6ZJXCEdXF9BxUT3tzn", label: "Photo" }
 };
@@ -174,15 +174,23 @@ function vehiclesDef_() {
                { name: "Fee", label: "Total fee", type: "money", hint: "The full amount paid for the registration" },
                { name: "Taxable Fee", label: "Taxable amount", type: "money", hint: "The taxable line of the total fee (in California, the Vehicle License Fee / VLF)" },
                { name: "Paid Date", type: "date" },
-               { name: "Card", label: "Registration card", type: "file" },
                { name: "Notes", type: "text" },
                { name: "Renewal Task", label: "Create a renewal task", type: "bool", hint: "Adds a task to renew this registration before it expires" },
                { name: "Task Date", label: "Task date", type: "date", hint: "Starts 45 days before the expiration date; change it if you like" },
                { name: "Task For", label: "Task for", type: "user", hint: "Blank = household task (anyone can do it)" },
                { name: "Task Done", label: "Renewal task done", type: "bool", readOnly: true }
             ] },
+         // A registration's documents (card, renewal notice…), each its own file.
+         regdocs: { tab: "Registration Documents", label: "Registration Documents", id: "Document ID", prefix: "RDC-", kind: "record", area: "insurance",
+            title: r => r["Type"],
+            fields: [
+               { name: "Registration ID", label: "Registration", type: "ref", ref: "registrations", required: true },
+               { name: "Type", label: "Document type", type: "list", list: "Registration Document", required: true, default: "Registration card" },
+               { name: "File", label: "Photo or file", type: "file" },
+               { name: "Notes", type: "text" }
+            ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "vehicles",
-            listAreas: { "Service Category": "service", "Part": "service" },
+            listAreas: { "Service Category": "service", "Part": "service", "Registration Document": "insurance" },
             unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },
@@ -190,7 +198,7 @@ function vehiclesDef_() {
                { name: "Sort", type: "number" }
             ] }
       },
-      lists: ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Service Category", "Part"],
+      lists: ["Make", "Color", "Status", "Condition", "Purchase Type", "Fuel Type", "Drivetrain", "Plate Type", "Place Type", "Service Category", "Part", "Registration Document"],
       beforeSave: vehBeforeSave_,
       afterSave: vehAfterSave_,
       afterDelete: vehAfterDelete_,
@@ -398,7 +406,7 @@ function vehiclesLoad_(req, user) {
       features: modRows_(def, "features"), actions: modRows_(def, "actions"),
       vfeatures: see("vehicles") ? modRows_(def, "vfeatures") : [], plates: see("vehicles") ? modRows_(def, "plates") : [],
       parts: see("vehicles") || see("service") ? modRows_(def, "parts") : [],
-      visits: [], lines: [], odometer: [], intervals: [], registrations: [],
+      visits: [], lines: [], odometer: [], intervals: [], registrations: [], regdocs: [],
       status: {}, insCards: {}, insClaims: [], today: vehToday_(), loans: {}
    };
    // Loans on each vehicle (Financial), only for people who can see Financial ▸ Loans.
@@ -416,7 +424,7 @@ function vehiclesLoad_(req, user) {
          };
       });
    }
-   if (see("insurance")) out.registrations = modRows_(def, "registrations");
+   if (see("insurance")) { out.registrations = modRows_(def, "registrations"); out.regdocs = modRows_(def, "regdocs"); }
    // Insurance (its own module): each vehicle's current auto ID card and its claims.
    if (typeof insVehicleCards_ === "function") {
       try {
@@ -490,10 +498,11 @@ function vehiclesSaveVisit_(req, user) {
 // Default file name: "<vehicle> – <what> – <date>".
 function vehFileBase_(def, req, row) {
    const t = modTableDef_(def, req.table);
-   const vehId = row["Vehicle ID"];
+   const reg = req.table === "regdocs" && row["Registration ID"] ? vehFind_(def, "registrations", row["Registration ID"]) : null;
+   const vehId = reg ? reg["Vehicle ID"] : row["Vehicle ID"];
    const date = req.table === "visits" ? vehIso_(row["Date"]) : vehToday_();
    const vName = vehId ? vehId + " " + vehVehicleName_(def, vehId).replace(/\s*\(.*\)$/, "") : row[t.id];
-   return vName + " – " + VEHICLES_FOLDERS[req.table].label + " – " + date;
+   return vName + " – " + (req.table === "regdocs" && row["Type"] ? row["Type"] : VEHICLES_FOLDERS[req.table].label) + " – " + date;
 }
 function vehFileName_(req, user) {
    const def = vehiclesDef_();
@@ -711,7 +720,8 @@ const VEH_SEED = {
       "Plate Type": ["Standard", "Personalized", "Temporary"],
       "Place Type": ["Dealership", "Service Shop", "Insurance Carrier", "DMV / Smog", "Body Shop", "Rental Car", "Towing"],
       "Service Category": ["Maintenance", "Tires", "Repair", "Inspection", "Detail/Wash", "Recall"],
-      "Part": ["Cabin Air Filter", "Engine Air Filter", "Oil Filter", "Spark Plugs", "Brake Pads – Front", "Brake Pads – Rear", "Tires", "12V Battery", "Headlight Bulbs"]
+      "Part": ["Cabin Air Filter", "Engine Air Filter", "Oil Filter", "Spark Plugs", "Brake Pads – Front", "Brake Pads – Rear", "Tires", "12V Battery", "Headlight Bulbs"],
+      "Registration Document": ["Other", "Registration card", "Renewal notice"]
    },
    actions: {
       "Maintenance": ["Oil Change", "Tire Rotation", "Air Filter", "Cabin Filter", "Wiper Blades", "Brake Fluid", "Coolant", "Transmission Fluid", "Spark Plugs", "Battery"],
@@ -824,7 +834,7 @@ function vehiclesUpgrade() {
    // Dropdown values added since setup (Parts, new place types): only the missing ones.
    const listed = modRows_(def, "lists", true);
    const add = [];
-   ["Part", "Place Type"].forEach(l => {
+   ["Part", "Place Type", "Registration Document"].forEach(l => {
       const have = listed.filter(r => r["List"] === l).map(r => String(r["Value"]).toLowerCase());
       VEH_SEED.lists[l].forEach(v => { if (have.indexOf(v.toLowerCase()) === -1) add.push({ "List": l, "Value": v, "Sort": "" }); });
    });
@@ -834,10 +844,58 @@ function vehiclesUpgrade() {
    const old = hdr.indexOf("Wiper Sizes") + 1;
    let removed = "kept";
    if (old && sheet.getLastRow() > 1 && sheet.getRange(2, old, sheet.getLastRow() - 1, 1).getValues().every(r => String(r[0]).trim() === "")) { sheet.deleteColumn(old); removed = "removed (it was empty)"; }
+   const regDocs = vehMoveRegCards_(def, owner);
    SpreadsheetApp.flush();
-   const out = "Parts tab ready · list values added: " + add.length + " · old Wiper Sizes column " + (old ? removed : "not there");
+   const out = "Parts tab ready · list values added: " + add.length + " · old Wiper Sizes column " + (old ? removed : "not there") + " · " + regDocs;
    console.log(out);
    return out;
+}
+
+// One-time move (12/16): each registration's single Card file becomes a Registration Documents
+// entry, and files a later upload replaced (still in the Registration folder, described "REG-n · …")
+// are linked back. The old Card column is removed once every file in it is linked.
+function vehMoveRegCards_(def, owner) {
+   const props = PropertiesService.getScriptProperties();
+   if (props.getProperty("VEH_REGDOCS_MOVED")) return "registration documents already moved";
+   const sheet = modSs_("vehicles").getSheetByName("Registrations");
+   if (!sheet) return "no Registrations tab";
+   const last = sheet.getLastColumn(), hdr = sheet.getRange(1, 1, 1, last).getValues()[0].map(String);
+   const col = hdr.indexOf("Card") + 1, idCol = hdr.indexOf("Registration ID");
+   const fid = url => (String(url || "").match(/\/d\/([A-Za-z0-9_-]+)/) || [])[1] || "";
+   const typeOf = name => /renew/i.test(String(name)) ? "Renewal notice" : "Registration card";
+   const nameOf = id => { try { return DriveApp.getFileById(id).getName(); } catch (e) { return ""; } };
+   const linked = {};
+   modRows_(def, "regdocs", true).forEach(d => { if (fid(d["File"])) linked[fid(d["File"])] = true; });
+   const regs = {};
+   modRows_(def, "registrations", true).forEach(r => { regs[r["Registration ID"]] = true; });
+   const add = [];
+   if (col && sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, last).getValues().forEach(r => {
+      const id = fid(r[col - 1]);
+      if (!id || linked[id] || !regs[r[idCol]]) return;
+      linked[id] = true;
+      add.push({ at: 0, row: { "Registration ID": r[idCol], "Type": typeOf(nameOf(id)), "File": "https://drive.google.com/file/d/" + id + "/view" } });
+   });
+   const it = DriveApp.getFolderById(VEHICLES_FOLDERS.regdocs.id).getFiles();
+   let recovered = 0;
+   while (it.hasNext()) {
+      const f = it.next(), m = String(f.getDescription() || "").match(/^(REG-\d+) ·/);
+      if (!m || !regs[m[1]] || linked[f.getId()] || f.isTrashed()) continue;
+      linked[f.getId()] = true; recovered++;
+      add.push({ at: f.getDateCreated().getTime(), row: { "Registration ID": m[1], "Type": typeOf(f.getName()), "File": "https://drive.google.com/file/d/" + f.getId() + "/view" } });
+   }
+   // Per registration: the card first, then by upload date.
+   const num = id => Number(String(id).replace(/\D/g, "")) || 0;
+   add.sort((a, b) => num(a.row["Registration ID"]) - num(b.row["Registration ID"]) ||
+      (a.row["Type"] === "Registration card" ? 0 : 1) - (b.row["Type"] === "Registration card" ? 0 : 1) || a.at - b.at);
+   const ids = add.length ? modBulkInsert_(def, "regdocs", add.map(a => a.row), owner) : [];
+   let colNote = "no Card column";
+   if (col) {
+      const vals = sheet.getLastRow() > 1 ? sheet.getRange(2, col, sheet.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
+      if (vals.every(v => !fid(v) || linked[fid(v)])) { sheet.deleteColumn(col); colNote = "Card column removed"; }
+      else colNote = "Card column kept (a value couldn't be linked)";
+   }
+   props.setProperty("VEH_REGDOCS_MOVED", new Date().toISOString());
+   return "registration documents: " + ids.length + " (" + recovered + " recovered) " + ids.map((id, i) => id + "=" + add[i].row["Registration ID"] + " " + add[i].row["Type"]).join(", ") + " · " + colNote;
 }
 
 // Module-level Vehicles roles from VEH_SEED.access (area rows for Vehicles are left as they are).

@@ -1588,3 +1588,7 @@ body.scan-open { overflow: hidden; }
 .fin-pa-row .fin-bu-in input { text-align: right; }
 .fin-pa-row .fin-bu-in input.changed { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 .fin-pa-ro { margin-left: auto; font-weight: 600; }
+/* Registration documents (in the registration form) */
+.vh-regdocs .vh-rd-list { margin: 4px 0 6px; }
+.vh-regdocs .vh-rd .link-btn { flex: none; }
+.vh-rd-pdf { border: 0; cursor: pointer; color: var(--primary); }
