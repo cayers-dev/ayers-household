@@ -33,12 +33,13 @@ Mobile web app for the Ayers household: vehicles, travel hockey, inventory, fina
 | `Vehicles.gs` (claims) | Accident claims: accident details, steps with a checklist, other parties and witnesses, our / their insurer and adjusters (our policy fills in from the vehicle's insurance card), repair, rental, a money ledger (costs, payments, still owed to us), communication log with follow-up tasks, photos and documents (Drive ▸ Vehicles ▸ Claims). |
 | `Inventory.gs` | Inventory: items with purchase, warranty (task 30 days before it ends), photos, receipts and manuals; repair / service history; insurance report (by room and category, printable); "Add from one receipt"; receipt lines ticked "Add to Inventory" (Work and Home receipts) wait in "Add from receipts". Run `inventorySetup()` once. |
 | `Drinks.gs` | Drinks Tried (alcoholic drinks only): drinks, each person's own ratings (Love it … Never again, buy again, optional place tried; a new place typed while rating joins the list), want to try lists, and an AI search (Gemini) for canned / bottled versions sold in stores, 25 a day; results save as want to try or go to the Shopping List. Needs `GEMINI_API_KEY` in Script Properties. Access is one Admin-set area. Run `drinksSetup()` once. |
+| `Gifts.gs` | Wishlist & Gifts: each person's own wishlist (with Hide from), claiming a wish, gifts to give (family and people outside it), budgets by person, occasion and year. Gifts and budgets are never sent to the person they're for, admins included (`gftHidden_`), and nothing goes to the Change Log; anyone who can open the spreadsheet itself sees everything. `giftsSetup()` makes the folder and spreadsheet, turns the module on and adds its areas and access. |
 | `Home.gs` | Home Maintenance & Projects (app route `#/house`): projects with quotes (Accept sets budget and contractor), invoices and payments, DIY receipts with Tax/Shipping lines, photos; recurring maintenance with best months, tasks for the assigned person, the log; contacts. Run `homeSetup()` once. |
 | `Pets.gs` | Pets: pets (details, food, weights), places, vet visits (treatments given, records, follow-ups), treatments with intervals and their log, medications and refills, reminders as tasks, Due Soon. `petsSetup()` also adds the module, its areas and access to Core. |
 | `Work.gs` | Work: comp / OT time entries (OT 1.5×, comp used, July–June fiscal year) and the monthly B-2CL time sheet; work receipts with line items (category, rationale, person, tax and shipping spread) and the yearly per-person report; job applications (companies, contacts, jobs, statuses, communication log, follow-ups as tasks, files). `workSetup()` turns the module on and adds its areas and access. |
 | `Vehicles.gs` | Vehicles: vehicles, features, plates, places, service visits and lines, odometer, intervals (due dates, mileage estimates), insurance policies and cards, registrations, files in Drive, Due Soon. `vehiclesSetup()`. |
 
-Front-end files: `app.js` (core), `modules.js` (shared module screens: forms, list managers, deleted items), `hockey.js` (Travel Hockey screens), `shopping.js` (Shopping List), `vehicles.js` (Vehicles), `tasks.js` (Tasks), `financial.js` (Financial), `pets.js` (Pets), `work.js` (Work).
+Front-end files: `app.js` (core), `modules.js` (shared module screens: forms, list managers, deleted items), `hockey.js` (Travel Hockey screens), `shopping.js` (Shopping List), `vehicles.js` (Vehicles), `tasks.js` (Tasks), `financial.js` (Financial), `pets.js` (Pets), `work.js` (Work), `gifts.js` (Wishlist & Gifts).
 
 ## Conventions
 
@@ -60,6 +61,7 @@ Front-end files: `app.js` (core), `modules.js` (shared module screens: forms, li
 | home | Home Maintenance & Projects | Active (spreadsheet "Ayers Household - Home"; route `#/house`) |
 | drinks | Drinks Tried | Active (spreadsheet "Ayers Household - Drinks Tried"); Admin sets who can see it; AI search waits for its Gemini key |
 | pets | Pets | Active (spreadsheet "Ayers Household - Pets") |
+| gifts | Wishlist & Gifts | Active after `giftsSetup()` is run (spreadsheet "Ayers Household - Wishlist & Gifts") |
 | shopping | Shopping List | Active (spreadsheet "Ayers Household - Shopping List") |
 
 Requirements and decisions: the "Household App Set Up - with Follow-Up Questions" Google Doc.

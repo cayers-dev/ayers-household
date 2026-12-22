@@ -22,7 +22,7 @@
 // All module definitions, by key. (A function, not a top-level object, so
 // file load order in the Apps Script project never matters.)
 function modDefs_() {
-   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_(), inventory: inventoryDef_(), home: homeDef_(), drinks: drinksDef_(), insurance: insuranceDef_() };
+   return { hockey: hockeyDef_(), shopping: shoppingDef_(), vehicles: vehiclesDef_(), tasks: tasksDef_(), financial: financialDef_(), pets: petsDef_(), work: workDef_(), inventory: inventoryDef_(), home: homeDef_(), drinks: drinksDef_(), insurance: insuranceDef_(), gifts: giftsDef_() };
 }
 
 const MOD_SYSTEM_COLS = ["Added By", "Added At", "Updated By", "Updated At", "Deleted", "Deleted By", "Deleted At"];
@@ -370,6 +370,13 @@ function modFind_(def, tableKey, id, includeDeleted) {
    return row;
 }
 
+// A module can keep a row from someone completely (def.rowHidden, e.g. a gift that's for them, even if
+// they're an admin). To them it answers just like a row that isn't there.
+function modHiddenFrom_(def, tableKey, row, user) { return !!(def.rowHidden && def.rowHidden(tableKey, row, user)); }
+function modCheckSeen_(def, tableKey, row, user) {
+   if (modHiddenFrom_(def, tableKey, row, user)) throw coreError_("STALE", "That entry no longer exists. Refresh and try again.");
+}
+
 // Adds a row. Used by modAdd_ and by module code. Returns the new row's ID.
 function modInsert_(def, tableKey, values, user) {
    const t = def.tables[tableKey];
@@ -418,6 +425,7 @@ function modAdd_(req, user) {
 function modUpdate_(req, user) {
    const def = modDef_(req.module), t = modTableDef_(def, req.table);
    const row = modFind_(def, req.table, req.id);
+   modCheckSeen_(def, req.table, row, user);
    modRequire_(user, def, t, "edit", row, req.values || {});
    let values = modClean_(def, t, req.values || {}, user, row);
    if (def.beforeSave) values = def.beforeSave(req.table, values, row, user, req) || values;
@@ -444,6 +452,7 @@ function modCheckUnique_(def, tableKey, merged, exceptId) {
 function modDelete_(req, user) {
    const def = modDef_(req.module), t = modTableDef_(def, req.table);
    const row = modFind_(def, req.table, req.id);
+   modCheckSeen_(def, req.table, row, user);
    modRequire_(user, def, t, "delete", row);
    if (t.kind === "list") {
       const uses = modUseCount_(def, req.table, req.id, row);
@@ -506,7 +515,7 @@ function modDeleted_(req, user) {
    Object.keys(def.tables).forEach(k => {
       const t = def.tables[k];
       if (t.kind !== "record" || t.hardDelete) return;
-      modRows_(def, k, true).filter(r => r["Deleted"]).forEach(r => out.push({
+      modRows_(def, k, true).filter(r => r["Deleted"] && !modHiddenFrom_(def, k, r, user)).forEach(r => out.push({
          table: k, tableLabel: t.label, id: r[t.id], title: modTitle_(def, t, r), deletedBy: r["Deleted By"], deletedAt: r["Deleted At"], addedBy: r["Added By"]
       }));
    });
@@ -519,6 +528,7 @@ function modRestore_(req, user) {
    coreRequireAdmin_(user);
    const def = modDef_(req.module), t = modTableDef_(def, req.table);
    const row = modFind_(def, req.table, req.id, true);
+   modCheckSeen_(def, req.table, row, user);
    if (!row["Deleted"]) return { restored: false };
    modChange_(def, req.table, row, { "Deleted": false, "Deleted By": "", "Deleted At": "" }, user, "Restore");
    return { restored: true };
@@ -529,6 +539,7 @@ function modPurge_(req, user) {
    coreRequireAdmin_(user);
    const def = modDef_(req.module), t = modTableDef_(def, req.table);
    let row = modFind_(def, req.table, req.id, true);
+   modCheckSeen_(def, req.table, row, user);
    if (t.kind === "list" && modUseCount_(def, req.table, req.id, row) > 0) {
       throw coreError_("INVALID", "That's still used by other entries. Turn it off instead.");
    }
