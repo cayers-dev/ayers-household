@@ -551,6 +551,8 @@ function insLoad_(req, user) {
          out.places = modRows_(vd, "places").map(r => ({ id: r["Place ID"], name: r["Name"], type: r["Type"] || "", phone: r["Phone"] || "", active: r["Active"] !== false }));
       }
    } catch (e) { console.warn("Insurance: vehicles not read: " + e); }
+   // Collectibles copies marked "List on Home insurance" (only ones this person can see there).
+   try { if (insModuleOn_("collectibles") && typeof colInsuredSummary_ === "function") out.collectInsured = colInsuredSummary_(user); } catch (e) { console.warn("Insurance: collectibles not read: " + e); }
    try { if (insModuleOn_("pets") && coreCan_(user, "pets", "pets", "view")) out.pets = modRows_(petsDef_(), "pets").map(p => ({ id: p["Pet ID"], name: p["Name"], status: p["Status"] })); } catch (e) { console.warn("Insurance: pets not read: " + e); }
    try {
       if (insModuleOn_("financial") && coreCan_(user, "financial", "bills", "view")) out.bills = modRows_(financialDef_(), "bills").map(b => ({ id: b["Bill ID"], name: b["Name"], amount: b["Amount"], frequency: b["Frequency"], autopay: b["Autopay"] === true, skip: b["Skip Months"] || "" }));

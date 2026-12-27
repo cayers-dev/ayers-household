@@ -435,6 +435,10 @@
     const tdocs = t ? rows("docs").filter(d => d["Term ID"] === t["Term ID"] && d["Type"] !== "ID card" && !d["Claim ID"]) : [];
     const canDoc = can("docs", "add", null, { "Policy ID": pid });
     const docsHtml = (pdocs.length || tdocs.length ? '<div class="card list">' + pdocs.concat(tdocs).map(docRow).join("") + '</div>' : empty("No documents yet."));
+    // Home / Renters: collectibles marked "List on Home insurance" (Collectibles).
+    const ci = D().collectInsured;
+    const collectHtml = ci && ci.count && (p["Type"] === "Home" || p["Type"] === "Renters") ? section("Collectibles listed", '<div class="card list"><a class="list-item" href="#/collectibles/insured"><span class="thumb">' + C.moduleIcon("collectibles") + '</span><div class="body"><div class="title">' +
+      esc(ci.count + (ci.count === 1 ? " copy" : " copies") + " marked List on Home insurance") + '</div><div class="sub">' + esc(ci.value ? "Estimated value " + M.money(ci.value) : "Photos and values in Collectibles") + '</div></div><span class="thumb">' + ICONS.next + '</span></a></div>') : "";
     // Life: beneficiaries.
     const bens = rows("beneficiaries").filter(x => x["Policy ID"] === pid).sort((a, b) => String(a["Kind"]).localeCompare(String(b["Kind"]), undefined) * -1 || a["Name"].localeCompare(b["Name"]));
     const benHtml = p["Type"] !== "Life" ? "" : section("Beneficiaries", '<div class="card list">' + (bens.map(x => '<div class="list-item" role="button" tabindex="0" data-mod-edit="beneficiaries" data-id="' + esc(x["Beneficiary ID"]) + '"><span class="thumb">' + IC.person + '</span><div class="body"><div class="title">' + esc(x["Name"]) +
@@ -453,7 +457,7 @@
       section("Current term", termHtml) + cardsHtml +
       section("Payment bill", billHtml) +
       section("Documents", docsHtml, canDoc ? '<button class="link-btn" data-ins="add-doc" data-id="' + esc(pid) + '" data-term="' + esc(t ? t["Term ID"] : "") + '">+ Add</button>' : "") +
-      benHtml +
+      benHtml + collectHtml +
       (M.can(ctx, "claims", "view") ? section("Claims", claimsHtml, can("claims", "add", null, { "Policy ID": pid }) ? '<button class="link-btn" data-ins="add-claim" data-id="' + esc(pid) + '">+ Add</button>' : "") : "") +
       (pastHtml ? section("Other terms", '<div class="card list">' + pastHtml + '</div>') : "") +
       (p["Notes"] ? section("Notes", '<div class="card"><div class="vh-notes">' + esc(p["Notes"]) + '</div></div>') : "");
