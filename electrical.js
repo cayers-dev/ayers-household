@@ -425,7 +425,9 @@
     if (PRINT.subs) { const walk = x => subsOf(x["Panel ID"]).forEach(s => { if (out.indexOf(s) === -1) { out.push(s); walk(s); } }); walk(p); }
     return out;
   }
-  const qrHtml = (p, inch) => PRINT.qr && window.HH_QR ? '<div class="ep-qr">' + window.HH_QR.svg(appUrl(p["Panel ID"]), Math.round(inch * 96)) + '</div>' : "";
+  // The QR code goes in as a picture (an image prints the same in every browser).
+  const qrHtml = (p, inch) => PRINT.qr && window.HH_QR ? '<div class="ep-qr"><img alt="QR code" style="width:' + inch + 'in;height:' + inch + 'in" src="data:image/svg+xml;charset=utf-8,' +
+    encodeURIComponent(window.HH_QR.svg(appUrl(p["Panel ID"]), Math.round(inch * 96))) + '"></div>' : "";
   const heightOf = p => { const h = Number(PRINT.height || p["Space Height"]); return h >= 0.4 && h <= 3 ? h : 1; };
   function directoryPage(p) {
     const list = brksOf(p["Panel ID"]), n = num(p["Spaces"]);
@@ -456,7 +458,8 @@
     const h = heightOf(p), n = num(p["Spaces"]), two = num(p["Columns"]) === 2;
     const cols = two ? [[], []] : [[]];
     for (let s = 1; s <= n; s++) (two ? cols[(s + 1) % 2] : cols[0]).push(s);
-    const maxPer = Math.max(1, Math.floor(9.7 / h));
+    // Letter paper inside 0.25 in margins is 10.5 in tall; the strip's heading and top / bottom marks take 0.46 in.
+    const maxPer = Math.max(1, Math.floor((10.5 - 0.46) / h + 1e-6));
     const pieces = [];
     cols.forEach((spaces, ci) => {
       const count = Math.ceil(spaces.length / maxPer), per = Math.ceil(spaces.length / count);
@@ -465,7 +468,7 @@
     return pieces;
   }
   function stripPiece(x) {
-    const w = Number(PRINT.width) >= 0.8 && Number(PRINT.width) <= 4 ? Number(PRINT.width) : 1.8;
+    const w = stripWidth();
     const first = x.k === 0, last = x.k === x.of - 1;
     const cell = s => {
       const hs = inSpace(x.p["Panel ID"], s);
@@ -474,20 +477,29 @@
         '<div class="ep-cl"><span class="ep-cll"><b>' + s + '. Empty</b></span></div>') + '</div>';
     };
     return '<div class="ep-strip" style="width:' + w + 'in"><div class="ep-shead">' + esc([x.of > 1 ? "Strip " + (x.k + 1) + " of " + x.of : "Strip", x.col ? x.col : "", x.spaces[0] + "–" + x.spaces[x.spaces.length - 1]].filter(Boolean).join(" · ")) + '</div>' +
-      '<div class="ep-spanel">' + esc(x.p["Name"]) + '</div>' +
       '<div class="ep-smark">' + (first ? "▲ Top of panel" : "▲ Tape under strip " + x.k) + '</div>' +
       '<div class="ep-sbody' + (first ? "" : " joined-top") + (last ? "" : " joined-bottom") + '">' + x.spaces.map(cell).join("") + '</div>' +
       '<div class="ep-smark">' + (last ? "▼ Bottom of panel" : "Tape strip " + (x.k + 2) + " here ▼") + '</div></div>';
   }
+  const stripWidth = () => Number(PRINT.width) >= 0.8 && Number(PRINT.width) <= 4 ? Number(PRINT.width) : 1.8;
+  // Strips sit side by side, with the instructions and QR code down the right side (2.2 in), one panel per page.
+  const stripsPerPage = () => Math.max(1, Math.floor((8.0 - 2.2 + 0.3) / (stripWidth() + 0.3)));
   function stripPages(panels) {
-    const w = Number(PRINT.width) >= 0.8 && Number(PRINT.width) <= 4 ? Number(PRINT.width) : 1.8;
-    const perPage = Math.max(1, Math.floor((7.9 + 0.3) / (w + 0.3)));
-    const pieces = panels.reduce((a, p) => a.concat(stripPieces(p)), []);
-    const pages = [];
-    for (let i = 0; i < pieces.length; i += perPage) pages.push(pieces.slice(i, i + perPage));
-    return pages.map(pg => '<section class="ep-page ep-strips"><div class="ep-srow">' + pg.map(stripPiece).join("") + '</div>' +
-      '<footer>Print at 100% (Actual size). Cut along the long dashed edges only; each dashed line across is the top of a breaker. a = top handle, b = bottom. ' +
-      (PRINT.qr ? "" : "") + '</footer></section>').join("");
+    const per = stripsPerPage(), out = [];
+    panels.forEach(p => {
+      const pieces = stripPieces(p), up = updatedOf(p["Panel ID"]);
+      for (let i = 0; i < pieces.length; i += per) {
+        out.push('<section class="ep-page ep-strips"><div class="ep-srow">' + pieces.slice(i, i + per).map(stripPiece).join("") +
+          '<div class="ep-sside"><h2>Strip labels · ' + esc(p["Name"]) + '</h2>' +
+          '<p>Cut along the long dashed edges only. Each dashed line across is the top of a breaker space (' + esc(heightOf(p).toFixed(2)) + ' in).</p>' +
+          (pieces.length > 1 ? '<p>Tape the top of each strip under the bottom of the one before it, at the solid lines.</p>' : "") +
+          '<p>a = top handle, b = bottom handle. “w/ 6b” = joined with space 6, bottom handle.</p>' +
+          '<p><b>Print at 100% (Actual size), not “Fit to page”.</b></p>' +
+          (PRINT.qr ? '<div class="ep-sqr">' + qrHtml(p, 1) + '<span>Scan for what each breaker controls, photos and the test log.</span></div>' : "") +
+          '<p class="ep-sfoot">Updated ' + esc(up ? M.fmtDay(up, { year: "numeric", weekday: undefined }) : "") + ' · Ayers Household › Electrical Panel</p></div></div></section>');
+      }
+    });
+    return out.join("");
   }
   function viewPrint(pid) {
     const p = panelById(pid);
@@ -496,7 +508,7 @@
     const panels = printPanels(p), subs = subsOf(pid);
     const h = heightOf(p);
     const pieces = PRINT.strips ? panels.reduce((a, x) => a + stripPieces(x).length, 0) : 0;
-    const pageCount = (PRINT.full ? panels.length : 0) + (PRINT.strips ? Math.ceil(pieces / Math.max(1, Math.floor((7.9 + 0.3) / (Number(PRINT.width || 1.8) + 0.3)))) : 0);
+    const pageCount = (PRINT.full ? panels.length : 0) + (PRINT.strips ? panels.reduce((a, x) => a + Math.ceil(stripPieces(x).length / stripsPerPage()), 0) : 0);
     let html = '<div class="ep-noprint">' + section("What to print", '<div class="card list ep-opts">' +
       '<label class="list-item check"><input type="checkbox" data-ep-opt="full"' + (PRINT.full ? " checked" : "") + '><div class="body"><div class="title">Full-page directory</div><div class="sub">8.5 × 11 · diagram, circuits, what each controls</div></div></label>' +
       '<label class="list-item check"><input type="checkbox" data-ep-opt="strips"' + (PRINT.strips ? " checked" : "") + '><div class="body"><div class="title">Strip labels</div><div class="sub">Long strips that line up with the breakers, numbered 1a, 1b…</div></div></label>' +
@@ -515,7 +527,7 @@
   // Pages print portrait on letter paper (other screens print landscape).
   function pageStyle(on) {
     let el = document.getElementById("ep-page-style");
-    if (on && !el) { el = document.createElement("style"); el.id = "ep-page-style"; el.textContent = "@media print { @page { size: letter portrait; margin: 0.3in; } }"; document.head.appendChild(el); }
+    if (on && !el) { el = document.createElement("style"); el.id = "ep-page-style"; el.textContent = "@media print { @page { size: letter portrait; margin: 0.25in; } }"; document.head.appendChild(el); }
     if (!on && el) el.remove();
   }
 

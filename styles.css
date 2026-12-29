@@ -1741,7 +1741,7 @@ span.col-hero-pic svg { width: 56px; height: 56px; }
 /* Paper: what prints. On screen it's a scaled-down preview. */
 .ep-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; zoom: .42; margin-bottom: 30px; }
 @media (min-width: 700px) { .ep-pages { zoom: .7; } }
-.ep-page { width: 8.5in; min-height: 11in; box-sizing: border-box; padding: .3in; background: #fff; color: #111; box-shadow: 0 1px 6px rgba(0, 0, 0, .25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+.ep-page { width: 8.5in; min-height: 11in; box-sizing: border-box; padding: .25in; background: #fff; color: #111; box-shadow: 0 1px 6px rgba(0, 0, 0, .25); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
 .ep-dir header { display: flex; justify-content: space-between; align-items: flex-start; gap: .2in; border-bottom: 2px solid #111; padding-bottom: .08in; }
 .ep-dir h1 { font-size: 22pt; margin: 0 0 2px; letter-spacing: .02em; }
 .ep-dsub { font-size: 10pt; }
@@ -1762,9 +1762,8 @@ span.col-hero-pic svg { width: 56px; height: 56px; }
 .ep-dir footer { display: flex; justify-content: space-between; gap: 12px; border-top: 1.5px solid #111; margin-top: .15in; padding-top: 4px; font-size: 8.5pt; }
 .ep-srow { display: flex; gap: .3in; align-items: flex-start; }
 .ep-strip { flex: none; }
-.ep-shead { font-size: 7.5pt; font-weight: 700; height: .18in; overflow: hidden; white-space: nowrap; }
-.ep-spanel { font-size: 7pt; height: .14in; overflow: hidden; white-space: nowrap; color: #333; }
-.ep-smark { font-size: 7.5pt; height: .16in; line-height: .16in; color: #333; }
+.ep-shead { font-size: 7.5pt; font-weight: 700; height: .16in; line-height: .16in; overflow: hidden; white-space: nowrap; }
+.ep-smark { font-size: 7pt; height: .14in; line-height: .14in; color: #333; }
 .ep-sbody { border: 1px dashed #555; border-top-color: #111; border-bottom-color: #111; }
 .ep-sbody.joined-bottom { border-bottom: 2px solid #111; }
 .ep-sbody.joined-top { border-top: 2px solid #111; }
@@ -1775,13 +1774,18 @@ span.col-hero-pic svg { width: 56px; height: 56px; }
 .ep-cll { flex: 1; min-width: 0; }
 .ep-cll small { font-size: 7pt; font-weight: 400; }
 .ep-cla { flex: none; font-weight: 700; font-size: 8pt; }
-.ep-strips footer { font-size: 8pt; margin-top: .1in; }
+.ep-sside { flex: 1; min-width: 2.2in; padding-top: .3in; font-size: 10pt; line-height: 1.4; }
+.ep-sside h2 { font-size: 15pt; margin: 0 0 .1in; }
+.ep-sside p { margin: 0 0 .1in; }
+.ep-sqr { display: flex; align-items: center; gap: .12in; margin: .15in 0; font-size: 9pt; }
+.ep-sqr .ep-qr { flex: none; }
+.ep-sfoot { font-size: 8.5pt; color: #333; }
 @media print {
   body.ep-printing { background: #fff !important; }
   body.ep-printing .ep-noprint, body.ep-printing .topbar, body.ep-printing .tabbar { display: none !important; }
   body.ep-printing main.view { padding: 0 !important; margin: 0 !important; max-width: none !important; }
   .ep-pages { zoom: 1; display: block; margin: 0; }
-  .ep-page { width: 7.9in; min-height: 0; padding: 0; box-shadow: none; break-after: page; page-break-after: always; }
+  .ep-page { width: 8in; min-height: 0; padding: 0; box-shadow: none; break-after: page; page-break-after: always; }
   .ep-page:last-child { break-after: auto; page-break-after: auto; }
   .ep-dir tr { break-inside: avoid; }
 }
