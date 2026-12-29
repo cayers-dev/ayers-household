@@ -13,6 +13,7 @@
   --ok: #2b8a3e;
   --shadow: 0 1px 2px rgba(17, 38, 45, .06), 0 2px 8px rgba(17, 38, 45, .06);
   --radius: 14px;
+  --hover-bg: #e3f1f4;
   --tabbar-h: 62px;
   color-scheme: light dark;
 }
@@ -27,6 +28,7 @@
     --primary: #3bc0d4;
     --primary-ink: #04252c;
     --primary-soft: #173a42;
+    --hover-bg: #1f3a41;
     --danger: #ff8a7a;
     --danger-soft: #3a2220;
     --ok: #69db7c;
@@ -137,6 +139,19 @@ img { max-width: 100%; }
 }
 .list-item:first-child { border-top: 0; }
 .list-item:active { background: var(--surface-2); }
+/* Hover highlight, app-wide: every row you can tap or click lights up under the mouse (computers only, so
+   phones don't keep a stuck highlight). New clickable row styles go in this list. */
+@media (hover: hover) {
+  a.list-item, button.list-item, label.list-item, .list-item[role="button"], [role="button"][data-mod-edit],
+  [class*="-row"][role="button"], a[class*="-row"], .list-item:has(> [role="button"]), .ep-h { transition: background-color .12s; }
+  a.list-item:hover, button.list-item:hover, label.list-item:hover, .list-item[role="button"]:hover,
+  .list-item:has(> [role="button"]):hover, [class*="-row"][role="button"]:hover, a[class*="-row"]:hover, .ep-h:hover {
+    background-color: var(--hover-bg);
+  }
+}
+/* Rows sit inside rounded cards: the first and last row keep the card's corners when highlighted. */
+.card > .list-item:first-child { border-top-left-radius: calc(var(--radius) - 1px); border-top-right-radius: calc(var(--radius) - 1px); }
+.card > .list-item:last-child { border-bottom-left-radius: calc(var(--radius) - 1px); border-bottom-right-radius: calc(var(--radius) - 1px); }
 .list-item .body { flex: 1; min-width: 0; }
 .list-item .title { font-weight: 600; }
 .list-item .sub { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
