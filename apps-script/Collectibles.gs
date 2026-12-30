@@ -205,8 +205,10 @@ function colName_(id) { const u = coreGetUsers_().find(x => x.id === id); return
 function colBeforeSave_(tableKey, values, before, user, req) {
    const def = collectiblesDef_();
    if (tableKey === "collections") {
-      if (!before) values["Owner"] = user.id;
-      const owner = before ? before["Owner"] : user.id;
+      // New: it's the creator's, unless an admin makes it for someone else (req.values.Owner = their user ID).
+      const forId = !before && user.admin && req && req.values ? String(req.values["Owner"] || "") : "";
+      if (!before) values["Owner"] = forId && coreGetUsers_().some(u => u.id === forId) ? forId : user.id;
+      const owner = before ? before["Owner"] : values["Owner"];
       // Only the owner and admins change who sees or changes it (others never get these values to begin with).
       if (before && !user.admin && owner !== user.id) ["Visibility", "Visible To", "Editing", "Editors", "Hide Prices"].forEach(k => { delete values[k]; });
       ["Visible To", "Editors"].forEach(k => { if (k in values) values[k] = colIds_(values[k]).filter(id => id !== owner).join(","); });
