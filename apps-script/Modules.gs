@@ -951,16 +951,48 @@ function modSignFiles_(result, user) {
    result.fileSigs = sigs;
 }
 // req: { items: [{ fileId, sig, size }] } (up to 8) -> { files: { "<fileId>|<size>": file | { error } } }
+// Small copies: one cache read for all of them, and Drive asked for the missing ones all at once.
 function modFiles_(req, user) {
-   const out = {};
+   const out = {}, todo = [];
    (Array.isArray(req.items) ? req.items : []).slice(0, 8).forEach(x => {
       const id = String((x && x.fileId) || ""), size = x && x.size === "thumb" ? "thumb" : "full", key = id + "|" + size;
+      if (out[key] || todo.some(t => t.key === key)) return;
       if (!/^[A-Za-z0-9_-]{10,}$/.test(id) || !modFileSigOk_(user.id, id, x.sig)) { out[key] = { error: "SIG" }; return; }
-      try { out[key] = modFileOut_(id, { size: size }).file; } catch (e) { out[key] = { error: e.apiCode || "ERROR" }; }
+      todo.push({ id: id, size: size, key: key });
    });
+   const one = x => { try { out[x.key] = modFileOut_(x.id, { size: x.size }).file; } catch (e) { out[x.key] = { error: e.apiCode || "ERROR" }; } };
+   const small = todo.filter(x => x.size === "thumb"), ck = id => "fthumb_" + MOD_THUMB_PX + "_" + id;
+   let hits = {};
+   if (small.length) { try { hits = CacheService.getScriptCache().getAll(small.map(x => ck(x.id))) || {}; } catch (e) { hits = {}; } }
+   const miss = small.filter(x => { const h = hits[ck(x.id)]; if (!h) return true; try { out[x.key] = JSON.parse(h); return false; } catch (e) { return true; } });
+   if (miss.length) { const got = modThumbsMany_(miss.map(x => x.id)); miss.forEach(x => { if (got[x.id]) out[x.key] = got[x.id]; else one(x); }); }
+   todo.filter(x => x.size === "full").forEach(one);
    return { files: out };
 }
-
+// Drive thumbnails for several image files at once (two rounds of parallel fetches); keeps them in the cache.
+function modThumbsMany_(ids) {
+   const out = {};
+   try {
+      const auth = { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+      const metas = UrlFetchApp.fetchAll(ids.map(id => Object.assign({ url: "https://www.googleapis.com/drive/v3/files/" + id + "?fields=thumbnailLink,name,mimeType" }, auth)));
+      const want = [];
+      metas.forEach((r, i) => {
+         try { const m = JSON.parse(r.getContentText()); if (m && m.thumbnailLink && /^image\//.test(m.mimeType || "")) want.push({ id: ids[i], name: m.name || "", url: String(m.thumbnailLink).replace(/=s\d+$/, "") + "=s" + MOD_THUMB_PX }); } catch (e) { /* that one goes the slow way */ }
+      });
+      if (!want.length) return out;
+      const put = {};
+      UrlFetchApp.fetchAll(want.map(w => Object.assign({ url: w.url }, auth))).forEach((r, i) => {
+         if (r.getResponseCode() !== 200) return;
+         const b = r.getBlob(), bytes = b.getBytes();
+         if (!bytes.length) return;
+         const f = { mimeType: b.getContentType() || "image/jpeg", data: Utilities.base64Encode(bytes), name: want[i].name, thumb: true };
+         out[want[i].id] = f;
+         if (f.data.length < 95000) put["fthumb_" + MOD_THUMB_PX + "_" + want[i].id] = JSON.stringify(f);
+      });
+      if (Object.keys(put).length) { try { CacheService.getScriptCache().putAll(put, 21600); } catch (e) { /* too big to keep */ } }
+   } catch (e) { /* each goes the slow way */ }
+   return out;
+}
 function modServeFile_(def, req, user) {
    const fileId = String(req.fileId || "");
    if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw coreError_("BAD_REQUEST", "Unknown file.");
