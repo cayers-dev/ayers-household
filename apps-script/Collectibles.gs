@@ -124,7 +124,8 @@ function collectiblesDef_() {
          file:      { fn: colServeFile_ },
          upload:    { fn: colUpload_, write: true },
          fileName:  { fn: colFileName_ },
-         clearFile: { fn: (req, user) => modClearFileOf_(collectiblesDef_(), req, user), write: true }
+         clearFile: { fn: (req, user) => modClearFileOf_(collectiblesDef_(), req, user), write: true },
+         adoptPhoto: { fn: colAdoptPhoto_, write: true }
       }
    };
 }
@@ -378,16 +379,19 @@ function colAddFound_(req, user) {
    modRequire_(user, def, def.tables.items, "add", null, { "Collection ID": c["Collection ID"] });
    const have = modRows_(def, "items").filter(i => i["Collection ID"] === c["Collection ID"]);
    const clean = s => String(s === undefined || s === null ? "" : s).replace(/\s+/g, " ").trim().slice(0, 120);
-   const rows = [], src = "AI lookup " + vehToday_();
+   // An admin can import a checked list from elsewhere: req.source names it, and each item may carry its own https link.
+   const src = user.admin && clean(req.source) ? clean(req.source).slice(0, 80) : "AI lookup " + vehToday_();
+   const rows = [];
    let skipped = 0;
    (Array.isArray(req.items) ? req.items : []).slice(0, COL_AI_MAX).forEach(r => {
       const x = { number: clean(r.number).replace(/^#\s*/, ""), name: clean(r.name), series: clean(r.series), variant: clean(r.variant), team: clean(r.team), position: clean(r.position), exclusive: clean(r.exclusive) };
+      const link = user.admin && /^https:\/\/[^\s"<>]+$/i.test(String(r.link || "")) ? String(r.link).slice(0, 500) : "";
       const y = Number(r.year);
       if (!x.name) return;
       if (colMatch_(have.concat(rows.map(z => ({ "Number": z["Number"], "Name": z["Name"], "Variant": z["Variant"] }))), x)) { skipped++; return; }
       rows.push({ "Collection ID": c["Collection ID"], "Number": x.number, "Name": x.name, "Series": x.series, "Variant": x.variant,
          "Team": x.team, "Position": x.position, "Year": y >= 1900 && y <= 2100 ? y : "", "Want": false,
-         "Reference Link": colRefLink_(c, x), "Notes": x.exclusive ? "Exclusive: " + x.exclusive : "", "Source": src });
+         "Reference Link": link || colRefLink_(c, x), "Notes": x.exclusive ? "Exclusive: " + x.exclusive : "", "Source": src });
    });
    if (rows.length) modBulkInsert_(def, "items", rows, user);
    const q = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -495,6 +499,28 @@ function colUpload_(req, user) {
    const row = modFind_(def, req.table, req.id);
    modCheckSeen_(def, req.table, row, user);
    return modUploadTo_(def, colFolders_(), req, user, colNameOf_, () => vehToday_());
+}
+// req: { itemId, fileId } -> moves a photo that's already in Drive into Collectibles ▸ Photos and makes it the item's Photo.
+// Admins only. The file keeps its bytes; it's renamed the way an upload would be.
+function colAdoptPhoto_(req, user) {
+   if (!user.admin) throw coreError_("FORBIDDEN", "Only an admin can move a Drive photo in.");
+   const def = collectiblesDef_(), folders = colFolders_();
+   const item = modFind_(def, "items", req.itemId);
+   modRequire_(user, def, def.tables.items, "edit", item, {});
+   const fileId = String(req.fileId || "");
+   if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw coreError_("BAD_REQUEST", "Unknown file.");
+   let file;
+   try { file = DriveApp.getFileById(fileId); } catch (e) { throw coreError_("NOT_FOUND", "That file couldn't be found in Drive."); }
+   const mime = file.getMimeType();
+   if (!MOD_FILE_TYPES[mime]) throw coreError_("INVALID", "Use a photo (JPG, PNG) or a PDF.");
+   file.moveTo(DriveApp.getFolderById(folders.items.id));
+   file.setName(modFileName_("", modUploadBase_(def, folders, { table: "items", field: "Photo" }, item, colNameOf_, () => vehToday_()), mime));
+   file.setDescription(item["Item ID"] + " · moved in by " + user.name + " (" + user.id + ") via Ayers Household");
+   const url = "https://drive.google.com/file/d/" + fileId + "/view";
+   modChange_(def, "items", item, { "Photo": url }, user, "Add file");
+   const w = colWishOf_(modFind_(def, "items", item["Item ID"]));
+   if (w && !w["Photo"]) modChange_(giftsDef_(), "wishes", w, { "Photo": url }, user, "Add file");
+   return { url: url };
 }
 function colFileName_(req, user) {
    const def = collectiblesDef_(), folders = colFolders_();
