@@ -236,9 +236,7 @@ function gftServeFile_(req, user) {
    modPrefetch_(def);
    const found = modRows_(def, "wishes").some(w => String(w["Photo"] || "").indexOf("/d/" + fileId + "/") !== -1 && !gftHidden_("wishes", w, user));
    if (!found) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
-   let blob;
-   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
-   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+   return modFileOut_(fileId, req);
 }
 
 // Run once from the script editor (safe to run again): adds the Picture column to Wishes, makes the

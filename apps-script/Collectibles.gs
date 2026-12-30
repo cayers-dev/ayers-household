@@ -541,9 +541,7 @@ function colServeFile_(req, user) {
       return modRows_(def, k).some(r => fields.some(n => String(r[n] || "").indexOf("/d/" + fileId + "/") !== -1) && !colHidden_(k, r, user));
    });
    if (!found) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
-   let blob;
-   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
-   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+   return modFileOut_(fileId, req);
 }
 
 // ------------------------------------------------------------

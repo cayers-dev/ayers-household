@@ -721,9 +721,7 @@ function workFile_(req, user) {
    const data = workLoad_({}, user);   // only what this person can see
    const has = list => list.some(r => ["Receipt", "Files"].some(n => String(r[n] || "").indexOf("/d/" + fileId + "/") !== -1));
    if (!(has(data.receipts) || has(data.applications) || has(data.jobs) || has(data.comms))) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
-   let blob;
-   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
-   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+   return modFileOut_(fileId, req);
 }
 
 // ------------------------------------------------------------

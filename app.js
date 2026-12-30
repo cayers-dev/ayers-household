@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "114";
+  const APP_VERSION = "115";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -431,6 +431,7 @@
 
   function signOut() {
     clearToken(); forgetBoot();
+    if (window.HH_MOD && HH_MOD.clearFileStore) HH_MOD.clearFileStore();   // photos kept on this device go too
     state.me = null; state.admin = null; state.log = null;
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     location.hash = "";

@@ -352,49 +352,116 @@
   // Shown through the module's "<module>.file" action so they stay private to app users.
   // ------------------------------------------------------------------
   const driveId = url => { const m = /\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url || "")); return m ? m[1] : ""; };
-  const fileCache = {};   // fileId -> { url (blob), mime, name } | { loading } | { error }
+  // Pictures in lists and tiles are fetched small (the server sends Drive's ~400 px thumbnail);
+  // everything else, and a tap to open, gets the whole file.
+  const SMALL = /(^|\s)(thumb|file-thumb|col-pic|col-cover)(\s|$)/;
+  const sizeOf = img => SMALL.test(img.className || "") ? "thumb" : "full";
+  const fileCache = {};   // "<fileId>|<size>" -> { url (blob), mime, name } | { loading } | { error, tries, at }
+  const pending = {};     // "<fileId>|<size>" -> Promise while it loads
+  const pdfOf = id => [fileCache[id + "|full"], fileCache[id + "|thumb"]].some(c => c && c.mime === "application/pdf");
+  // A copy stays on this device (the browser's storage for this app) so the next visit doesn't
+  // download it again. Signing out deletes them.
+  const FILE_STORE = "hh-files-v1";
+  const storeReq = (id, size) => new Request(new URL("__files/" + id + "/" + size, location.href.split("#")[0]).href);
+  const store = () => ("caches" in window ? caches.open(FILE_STORE) : Promise.reject(new Error("no storage")));
+  function clearFileStore() {
+    Object.keys(fileCache).forEach(k => { if (fileCache[k].url) URL.revokeObjectURL(fileCache[k].url); delete fileCache[k]; });
+    return "caches" in window ? caches.delete(FILE_STORE).catch(() => false) : Promise.resolve(false);
+  }
   function fileHtml(ctx, url, cls) {
     const id = driveId(url);
     if (!id) return "";
-    const c = fileCache[id];
-    if (c && c.mime === "application/pdf") return '<button type="button" class="btn file-pdf" data-file-open="' + esc(id) + '">' + ICONS.next + ' Open PDF</button>';
+    if (pdfOf(id)) return '<button type="button" class="btn file-pdf" data-file-open="' + esc(id) + '">' + ICONS.next + ' Open PDF</button>';
+    const c = fileCache[id + "|" + (SMALL.test(cls || "file-thumb") ? "thumb" : "full")];
     return '<img class="' + esc(cls || "file-thumb") + '" alt="" data-file-id="' + esc(id) + '" data-file-mod="' + esc(ctx.key) + '"' + (c && c.url ? ' src="' + c.url + '"' : "") +
       ' role="button" tabindex="0" data-file-open="' + esc(id) + '">';
   }
+  // At most 4 at a time, so a long list doesn't swamp the server.
+  const queue = []; let active = 0;
+  function pump() {
+    while (active < 4 && queue.length) {
+      const job = queue.shift(); active++;
+      job().finally(() => { active--; pump(); });
+    }
+  }
+  const showAll = (id, size, url) => $$('img[data-file-id="' + id + '"]').forEach(x => { if (sizeOf(x) === size && x.getAttribute("src") !== url) x.src = url; });
+  function getFile(id, size, mod) {
+    const key = id + "|" + size, c = fileCache[key];
+    if (c && c.url) return Promise.resolve(c);
+    if (pending[key]) return pending[key];
+    const tries = c && c.error ? c.tries : 0;
+    fileCache[key] = { loading: true, tries: tries };
+    pending[key] = new Promise((resolve, reject) => {
+      queue.push(async () => {
+        try {
+          let blob = null, name = "";
+          try { const hit = await (await store()).match(storeReq(id, size)); if (hit) { blob = await hit.blob(); name = decodeURIComponent(hit.headers.get("X-File-Name") || ""); } } catch (e) { /* not kept here */ }
+          if (!blob) {
+            const r = await C.api(mod + ".file", { fileId: id, size: size });
+            const bin = atob(r.file.data), arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            blob = new Blob([arr], { type: r.file.mimeType }); name = r.file.name || "";
+            try { await (await store()).put(storeReq(id, size), new Response(blob, { headers: { "Content-Type": blob.type, "X-File-Name": encodeURIComponent(name) } })); } catch (e) { /* storage full or off: fine */ }
+          }
+          const entry = { url: URL.createObjectURL(blob), mime: blob.type, name: name };
+          fileCache[key] = entry;
+          if (entry.mime === "application/pdf") C.render(); else showAll(id, size, entry.url);
+          resolve(entry);
+        } catch (e) {
+          fileCache[key] = { error: true, tries: tries + 1, at: Date.now() };
+          $$('img[data-file-id="' + id + '"]').forEach(x => { if (sizeOf(x) === size) { x.classList.add("file-missing"); delete x.dataset.fileSeen; } });
+          // A photo that didn't load is tried again after a few seconds (up to 4 times).
+          if (tries + 1 < 4) setTimeout(() => hydrateFiles(), 9000);
+          reject(e);
+        } finally { delete pending[key]; }
+      });
+      pump();
+    });
+    pending[key].catch(() => {});
+    return pending[key];
+  }
+  function want(img) {
+    const id = img.dataset.fileId, size = sizeOf(img), c = fileCache[id + "|" + size];
+    if (c && c.url) { if (img.getAttribute("src") !== c.url) img.src = c.url; return; }
+    if (c && c.loading) return;
+    if (c && c.error && !(c.tries < 4 && Date.now() - c.at > 8000)) return;
+    img.classList.remove("file-missing");
+    getFile(id, size, img.dataset.fileMod);
+  }
+  // Pictures load as they come near the screen (800 px ahead), not all at once.
+  const seen = "IntersectionObserver" in window ? new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    seen.unobserve(e.target);
+    want(e.target);
+  }), { rootMargin: "800px 0px" }) : null;
   function hydrateFiles(root) {
     $$("img[data-file-id]", root || document).forEach(img => {
-      const id = img.dataset.fileId, c = fileCache[id];
+      const c = fileCache[img.dataset.fileId + "|" + sizeOf(img)];
       if (c && c.url) { if (img.getAttribute("src") !== c.url) img.src = c.url; return; }
-      // A photo that didn't load is tried again after a few seconds (up to 4 times).
-      if (c && !(c.error && c.tries < 4 && Date.now() - c.at > 8000)) return;
-      const tries = c ? c.tries : 0;
-      img.classList.remove("file-missing");
-      fileCache[id] = { loading: true, tries: tries + 1 };
-      C.api(img.dataset.fileMod + ".file", { fileId: id }).then(r => {
-        const bin = atob(r.file.data), arr = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(new Blob([arr], { type: r.file.mimeType }));
-        fileCache[id] = { url: url, mime: r.file.mimeType, name: r.file.name };
-        if (r.file.mimeType === "application/pdf") C.render();
-        else $$('img[data-file-id="' + id + '"]').forEach(x => { x.src = url; });
-      }).catch(() => {
-        fileCache[id] = { error: true, tries: tries + 1, at: Date.now() };
-        $$('img[data-file-id="' + id + '"]').forEach(x => x.classList.add("file-missing"));
-        setTimeout(() => hydrateFiles(), 9000);
-      });
+      if (img.dataset.fileSeen) return;
+      img.dataset.fileSeen = "1";
+      if (seen) seen.observe(img); else want(img);
     });
   }
   new MutationObserver(() => hydrateFiles()).observe(document.documentElement, { childList: true, subtree: true });
   function openFile(id) {
-    const c = fileCache[id];
-    if (c && c.error) { delete fileCache[id]; hydrateFiles(); toast("Loading that file again…"); return; }
-    if (!c || !c.url) { toast("Still loading, try again in a moment."); return; }
-    if (c.mime === "application/pdf") { window.open(c.url, "_blank"); return; }
-    const v = document.createElement("div");
-    v.className = "file-viewer";
-    v.innerHTML = '<img alt="" src="' + c.url + '"><button type="button" class="icon-btn" aria-label="Close">' + ICONS.close + '</button>';
-    document.body.appendChild(v);
-    v.addEventListener("click", () => v.remove());
+    const el = document.querySelector('[data-file-open="' + id + '"][data-file-mod], img[data-file-id="' + id + '"]');
+    const mod = el && el.dataset.fileMod;
+    const show = c => {
+      if (c.mime === "application/pdf") { window.open(c.url, "_blank"); return; }
+      const v = document.createElement("div");
+      v.className = "file-viewer";
+      v.innerHTML = '<img alt="" src="' + c.url + '"><button type="button" class="icon-btn" aria-label="Close">' + ICONS.close + '</button>';
+      document.body.appendChild(v);
+      v.addEventListener("click", () => v.remove());
+    };
+    const full = fileCache[id + "|full"], small = fileCache[id + "|thumb"];
+    if (full && full.url) { show(full); return; }
+    if (small && small.url && small.mime === "application/pdf") { show(small); return; }
+    if (!mod) { toast("Still loading, try again in a moment."); return; }
+    if (full && full.error) delete fileCache[id + "|full"];
+    toast("Opening…");
+    getFile(id, "full", mod).then(show).catch(() => toast("That file couldn't be loaded. Try again in a moment."));
   }
   // A photo is shrunk to about 1600 px (JPEG); a PDF goes as it is.
   function prepareFile(file) {
@@ -982,6 +1049,6 @@
     can: can, tableCan: tableCan, fieldHtml: fieldHtml, recordForm: recordForm, confirmSheet: confirmSheet, chooseSheet: chooseSheet,
     listView: listView, deletedView: deletedView, sortList: sortList, cmpVals: cmpVals, sortChoice: sortChoice, sortBar: sortBar, clearDeleted: key => { delete deletedCache[key]; },
     dropSort: dropSort, dropCmp: dropCmp, listOptions: listOptions, usersByName: usersByName,
-    fileHtml: fileHtml, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, fileNamePreview: fileNamePreview, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
+    fileHtml: fileHtml, clearFileStore: clearFileStore, uploadFile: uploadFile, pickedFiles: pickedFiles, wireFiles: wireFiles, fileNamePreview: fileNamePreview, filePicker: filePicker, addMedia: addMedia, photosToPdf: photosToPdf, prepareFile: prepareFile, wireAddNew: wireAddNew, addNew: addNew, addListValue: addListValue, shownValue: shownValue
   };
 })();

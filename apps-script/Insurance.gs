@@ -655,9 +655,7 @@ function insFile_(req, user) {
    modPrefetch_(def);
    const v = insVisible_(def, user);
    if (!v.docs.some(r => String(r["File"] || "").indexOf("/d/" + fileId + "/") !== -1) && !v.clog.some(r => String(r["Files"] || "").indexOf("/d/" + fileId + "/") !== -1)) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
-   let blob;
-   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
-   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+   return modFileOut_(fileId, req);
 }
 
 // ------------------------------------------------------------

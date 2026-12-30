@@ -845,6 +845,39 @@ function modClearFileOf_(def, req, user) {
    modChange_(def, req.table, row, { [f.name]: "" }, user, "Remove file");
    return { cleared: true };
 }
+// What a "<module>.file" action sends back for an <img>: the whole file, or, with req.size "thumb",
+// a small copy (about 400 px, Drive's own thumbnail) for lists and tiles. Small copies are kept in the
+// script cache for 6 hours, so the second person to open a list doesn't wait on Drive.
+const MOD_THUMB_PX = 400;
+function modFileOut_(fileId, req) {
+   let file;
+   try { file = DriveApp.getFileById(fileId); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
+   if (req && req.size === "thumb" && /^image\//.test(file.getMimeType())) {
+      const cache = CacheService.getScriptCache(), ck = "fthumb_" + MOD_THUMB_PX + "_" + fileId;
+      const hit = cache.get(ck);
+      if (hit) { try { return { file: JSON.parse(hit) }; } catch (e) { /* fetch it again */ } }
+      const t = modThumb_(file);
+      if (t && t.getBytes().length) {
+         const out = { mimeType: t.getContentType() || "image/jpeg", data: Utilities.base64Encode(t.getBytes()), name: file.getName(), thumb: true };
+         if (out.data.length < 95000) { try { cache.put(ck, JSON.stringify(out), 21600); } catch (e) { /* too big to keep */ } }
+         return { file: out };
+      }
+   }
+   const blob = file.getBlob();
+   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+}
+// Drive's thumbnail at MOD_THUMB_PX (falls back to DriveApp's smaller one; null if there's none yet).
+function modThumb_(file) {
+   try {
+      const auth = { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+      const meta = JSON.parse(UrlFetchApp.fetch("https://www.googleapis.com/drive/v3/files/" + file.getId() + "?fields=thumbnailLink", auth).getContentText());
+      if (meta && meta.thumbnailLink) {
+         const r = UrlFetchApp.fetch(String(meta.thumbnailLink).replace(/=s\d+$/, "") + "=s" + MOD_THUMB_PX, auth);
+         if (r.getResponseCode() === 200) return r.getBlob();
+      }
+   } catch (e) { /* try the other way */ }
+   try { return file.getThumbnail(); } catch (e) { return null; }
+}
 function modServeFile_(def, req, user) {
    const fileId = String(req.fileId || "");
    if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw coreError_("BAD_REQUEST", "Unknown file.");
@@ -855,7 +888,5 @@ function modServeFile_(def, req, user) {
       return modRows_(def, k).some(r => fields.some(n => String(r[n] || "").indexOf("/d/" + fileId + "/") !== -1));
    });
    if (!found) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
-   let blob;
-   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
-   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+   return modFileOut_(fileId, req);
 }

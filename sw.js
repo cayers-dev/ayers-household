@@ -1,6 +1,6 @@
 // Ayers Household service worker: caches the app shell so it opens fast.
 // Data always comes live from the server and is never cached here.
-const V = "114";
+const V = "115";
 const CACHE = "hh-shell-v" + V;
 // Files the page loads with ?v=<version> never change under that address, so they're served
 // straight from this cache (no network round trip each time the app opens).
@@ -14,7 +14,7 @@ self.addEventListener("install", e => {
 
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== CACHE && !/^hh-files-/.test(k)).map(k => caches.delete(k))))   // photos kept on the device stay
     .then(() => self.clients.claim()));
 });
 
