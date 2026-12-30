@@ -110,6 +110,7 @@ function collectiblesDef_() {
       guard: colGuard_,
       xrefOk: (f, v) => colRooms_().indexOf(v) !== -1,
       beforeSave: colBeforeSave_,
+      afterSave: colAfterSave_,
       afterDelete: colAfterDelete_,
       home: colHome_,
       actions: {
@@ -242,6 +243,12 @@ function colAfterDelete_(tableKey, row, user) {
       kill("items", items);
    }
    if (tableKey === "items") kill("copies", modRows_(def, "copies").filter(c => c["Item ID"] === row["Item ID"]));
+   if (tableKey === "items" || tableKey === "copies") colWantSync_(row["Item ID"], user);
+}
+// "I want this" keeps the item on the collection owner's wishlist (see colWantSync_).
+function colAfterSave_(tableKey, id, values, before, user, req) {
+   if (tableKey === "items" && "Want" in values && (values["Want"] === true) !== (!!before && before["Want"] === true)) colWantSync_(id, user);
+   if (tableKey === "copies" && !before) colWantSync_(values["Item ID"], user);
 }
 
 // Rooms from Inventory, for "Kept in".
@@ -265,19 +272,22 @@ function colToggle_(req, user) {
    if (req.have === true) {
       if (live.length) return { copyId: live[0]["Copy ID"], already: true };
       modRequire_(user, def, def.tables.copies, "add", null, { "Item ID": item["Item ID"] });
-      return { copyId: modInsert_(def, "copies", { "Item ID": item["Item ID"], "For Trade": false }, user) };
+      const copyId = modInsert_(def, "copies", { "Item ID": item["Item ID"], "For Trade": false }, user);
+      colWantSync_(item["Item ID"], user);
+      return { copyId: copyId };
    }
    const now = new Date();
    live.forEach(c => {
       modRequire_(user, def, def.tables.copies, "delete", c, {});
       modChange_(def, "copies", c, { "Deleted": true, "Deleted By": user.id, "Deleted At": now }, user, "Soft delete");
    });
+   colWantSync_(item["Item ID"], user);
    return { removed: live.map(c => c["Copy ID"]) };
 }
 // req: { ids } -> brings back copies taken off by a check-off (Undo).
 function colRestoreCopies_(req, user) {
    const def = collectiblesDef_();
-   const ids = (Array.isArray(req.ids) ? req.ids : []).slice(0, 50);
+   const ids = (Array.isArray(req.ids) ? req.ids : []).slice(0, 50), items = {};
    let n = 0;
    ids.forEach(id => {
       const c = modFind_(def, "copies", id, true);
@@ -286,7 +296,9 @@ function colRestoreCopies_(req, user) {
       modRequire_(user, def, def.tables.copies, "edit", c, {});
       modChange_(def, "copies", c, { "Deleted": false, "Deleted By": "", "Deleted At": "" }, user, "Restore");
       n++;
+      items[c["Item ID"]] = true;
    });
+   Object.keys(items).forEach(id => colWantSync_(id, user));
    return { restored: n };
 }
 
@@ -386,25 +398,61 @@ function colAddFound_(req, user) {
 // ------------------------------------------------------------
 // Links to other modules
 // ------------------------------------------------------------
-// req: { itemId } -> a wish on the owner's own wishlist (Wishlist & Gifts), linked to the item.
+// req: { itemId } -> marks it "I want this", which puts it on the collection owner's wishlist.
 function colWish_(req, user) {
    const def = collectiblesDef_();
    const item = modFind_(def, "items", req.itemId);
    modCheckSeen_(def, "items", item, user);
+   if (!colModuleOn_("gifts") || typeof giftsDef_ !== "function") throw coreError_("INVALID", "Wishlist & Gifts isn't set up.");
    const c = colOfItem_(def, item);
    if (!c || c["Owner"] !== user.id) throw coreError_("FORBIDDEN", "Only " + colName_(c && c["Owner"]) + " can put this on their wishlist.");
-   if (!colModuleOn_("gifts") || typeof giftsDef_ !== "function") throw coreError_("INVALID", "Wishlist & Gifts isn't set up.");
-   if (!coreCan_(user, "gifts", "wishlists", "add")) throw coreError_("FORBIDDEN", "Your access can't add to a wishlist.");
-   const gd = giftsDef_();
-   if (item["Wish ID"]) {
-      const w = modRows_(gd, "wishes").find(x => x["Wish ID"] === item["Wish ID"] && x["Owner"] === user.id);
-      if (w) return { wishId: w["Wish ID"], already: true };
+   modRequire_(user, def, def.tables.items, "edit", item, { "Want": true });
+   const already = item["Want"] === true && !!colWishOf_(item);
+   if (item["Want"] !== true) modChange_(def, "items", item, { "Want": true }, user, "Want");
+   const wishId = colWantSync_(item["Item ID"], user);
+   return { wishId: wishId, already: already };
+}
+
+// Keeps an item's wish in step with "I want this", on the wishlist of whoever owns the collection:
+//   marked Want and not collected -> on the wishlist (added if missing, put back if it was "Got it");
+//   collected (a copy added)      -> the wish becomes "Got it";
+//   Want taken off or item gone   -> the wish comes off, unless someone has already claimed it.
+// Returns the wish ID it's linked to ("" if none).
+function colWishOf_(item) {
+   const c = colOfItem_(collectiblesDef_(), item);
+   if (!item["Wish ID"] || !c) return null;
+   return modRows_(giftsDef_(), "wishes").find(w => w["Wish ID"] === item["Wish ID"] && w["Owner"] === c["Owner"]) || null;
+}
+function colWantSync_(itemId, user) {
+   if (!itemId || typeof giftsDef_ !== "function" || !colModuleOn_("gifts")) return "";
+   const def = collectiblesDef_(), gd = giftsDef_();
+   const item = modRows_(def, "items", true).find(i => i["Item ID"] === itemId);
+   const c = item && colOfItem_(def, item);
+   if (!item || !c || !c["Owner"]) return "";
+   const have = !item["Deleted"] && modRows_(def, "copies").some(x => x["Item ID"] === itemId);
+   const want = item["Want"] === true && !item["Deleted"] && !have;
+   const w = colWishOf_(item);
+   if (want) {
+      if (w) { if (w["Status"] !== "Wanted") modChange_(gd, "wishes", w, { "Status": "Wanted" }, user, "Wanted again"); return w["Wish ID"]; }
+      const id = modInsert_(gd, "wishes", { "Item": [item["Name"], item["Variant"]].filter(Boolean).join(" – ").slice(0, 150), "Owner": c["Owner"], "Status": "Wanted",
+         "Details": [c["Name"], item["Number"] ? "#" + item["Number"] : "", item["Series"]].filter(Boolean).join(" · ").slice(0, 150),
+         "Photo": item["Photo"] || "", "Notes": "From Collectibles (" + item["Item ID"] + ")" }, user);
+      modChange_(def, "items", item, { "Wish ID": id }, user, "Add to wishlist");
+      return id;
    }
-   const id = modInsert_(gd, "wishes", { "Item": [item["Name"], item["Variant"]].filter(Boolean).join(" – ").slice(0, 150), "Owner": user.id, "Status": "Wanted",
-      "Details": [c["Name"], item["Number"] ? "#" + item["Number"] : "", item["Series"]].filter(Boolean).join(" · ").slice(0, 150),
-      "Notes": "From Collectibles (" + item["Item ID"] + ")", "Priority": item["Want"] === true ? "Really want" : "" }, user);
-   modChange_(def, "items", item, { "Wish ID": id }, user, "Add to wishlist");
-   return { wishId: id };
+   if (!w || w["Status"] !== "Wanted") return w ? w["Wish ID"] : "";
+   if (have) { modChange_(gd, "wishes", w, { "Status": "Got it" }, user, "Got it"); return w["Wish ID"]; }
+   if (gftClaimOf_(gd, w)) return w["Wish ID"];   // someone's already getting it: leave it be
+   modChange_(gd, "wishes", w, { "Deleted": true, "Deleted By": user.id, "Deleted At": new Date() }, user, "Soft delete");
+   if (!item["Deleted"]) modChange_(def, "items", item, { "Wish ID": "" }, user, "Off wishlist");
+   return "";
+}
+// Every item marked Want, onto its owner's wishlist (run once by wishlistUpdate()).
+function colWantSyncAll_(user) {
+   const def = collectiblesDef_();
+   let n = 0;
+   modRows_(def, "items").filter(i => i["Want"] === true && !i["Wish ID"]).forEach(i => { if (colWantSync_(i["Item ID"], user)) n++; });
+   return n;
 }
 // req: { itemIds } -> on the Shopping List.
 function colShop_(req, user) {

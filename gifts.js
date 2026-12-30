@@ -144,10 +144,11 @@
     const verb = c.status === "Given" ? "Given" : BOUGHT.indexOf(c.status) !== -1 ? "Bought" : "Claimed";
     return verb + (c.by === me() ? " by you" : c.by ? " by " + first(who(c.by)) : "");
   }
+  const picId = url => { const m = /\/d\/([A-Za-z0-9_-]{10,})/.exec(String(url || "")); return m ? m[1] : ""; };
   function wishRow(w) {
     const mine = w["Owner"] === me(), c = D().claims[w["Wish ID"]];
     const hidden = mine && w["Hidden From"] ? "Hidden from " + w["Hidden From"].split(",").map(id => first(who(id))).join(", ") : "";
-    return '<a class="list-item' + (c && c.by !== me() ? " dim" : "") + '" href="#/gifts/wish/' + enc(w["Wish ID"]) + '"><span class="thumb">' + IC.star + '</span><div class="body"><div class="title">' + esc(w["Item"]) + '</div>' +
+    return '<a class="list-item' + (c && c.by !== me() ? " dim" : "") + '" href="#/gifts/wish/' + enc(w["Wish ID"]) + '">' + (picId(w["Photo"]) ? '<img class="thumb" alt="" data-file-id="' + esc(picId(w["Photo"])) + '" data-file-mod="gifts">' : '<span class="thumb">' + IC.star + '</span>') + '<div class="body"><div class="title">' + esc(w["Item"]) + '</div>' +
       '<div class="sub">' + esc([M.money(w["Price"]), w["Store"], w["Details"], hidden].filter(Boolean).join(" · ")) + '</div></div>' +
       (c ? pill(claimText(c), c.by === me() ? "edit" : "") : w["Priority"] === "Really want" ? pill("Really want", "good") : "") + '</a>';
   }
@@ -174,7 +175,7 @@
       c && c.giftId && byId("gifts", c.giftId) ? '<a class="btn' + (c.by === me() ? " primary" : "") + '" href="#/gifts/gift/' + enc(c.giftId) + '">Open the gift</a>' : "",
       webLink(w["Link"], "Open link"),
       mine && can("wishes", "edit", w) ? '<button class="btn" data-gft="got" data-id="' + esc(id) + '" data-to="' + (got ? "Wanted" : "Got it") + '">' + (got ? "Put back on my list" : "I got it") + '</button><button class="btn" data-mod-edit="wishes" data-id="' + esc(id) + '">Edit</button>' : ""].join("");
-    const html = '<div class="card hero vh-hero"><h2>' + esc(w["Item"]) + '</h2><div class="meta">' + esc((mine ? "On your wishlist" : first(who(w["Owner"])) + "’s wishlist") + (w["Priority"] ? " · " + w["Priority"] : "")) + '</div>' +
+    const html = '<div class="card hero vh-hero">' + (w["Photo"] ? M.fileHtml(ctx, w["Photo"], "col-hero-pic") : "") + '<h2>' + esc(w["Item"]) + '</h2><div class="meta">' + esc((mine ? "On your wishlist" : first(who(w["Owner"])) + "’s wishlist") + (w["Priority"] ? " · " + w["Priority"] : "")) + '</div>' +
       (c ? '<div class="gft-tags">' + pill(claimText(c), c.by === me() ? "edit" : "warn") + '</div>' : got ? '<div class="gft-tags">' + pill("Got it", "good") + '</div>' : "") +
       (btns ? '<div class="actions">' + btns + '</div>' : "") + '</div>' +
       kv([["About how much", M.money(w["Price"])], ["Store", w["Store"]], ["Size, color, model", w["Details"]],

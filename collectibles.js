@@ -522,7 +522,9 @@
     }
     if (n && !(await M.confirmSheet({ title: "Take off your " + plural(n, "copy", "copies") + "?", message: "Their details (condition, storage, price) go too. An admin can bring them back from Deleted items.", submitLabel: "Take off", danger: true }))) return;
     if (n) await ctx.save("collectibles.toggle", { itemId: iid, have: false }, null);
-    if ((v === "Want") !== (i["Want"] === true)) await ctx.save("modUpdate", { table: "items", id: iid, values: { "Want": v === "Want" } }, v === "Want" ? "Marked Want" : "Marked Uncollected");
+    const owner = (colById(i["Collection ID"]) || {})["Owner"], whose = owner === D().me ? "your" : first(who(owner)) + "’s";
+    if ((v === "Want") !== (i["Want"] === true)) await ctx.save("modUpdate", { table: "items", id: iid, values: { "Want": v === "Want" } },
+      v === "Want" ? (D().links.gifts ? "Marked Want · on " + whose + " wishlist" : "Marked Want") : "Marked Uncollected");
     else toast("Marked " + v);
   }
   function shareText() {

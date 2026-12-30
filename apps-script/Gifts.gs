@@ -38,6 +38,7 @@ function giftsDef_() {
                { name: "Item", type: "text", required: true },
                { name: "Owner", type: "user", readOnly: true, hidden: true },
                { name: "Link", type: "url", hint: "Paste the store's web page" },
+               { name: "Photo", label: "Picture", type: "file" },
                { name: "Price", label: "About how much", type: "money" },
                { name: "Store", type: "text" },
                { name: "Details", label: "Size, color, model", type: "text" },
@@ -95,7 +96,11 @@ function giftsDef_() {
       home: gftHome_,
       actions: {
          load:  { fn: gftLoad_ },
-         claim: { fn: gftClaim_, write: true }
+         claim: { fn: gftClaim_, write: true },
+         file:      { fn: gftServeFile_ },
+         upload:    { fn: gftUpload_, write: true },
+         fileName:  { fn: gftFileName_ },
+         clearFile: { fn: (req, user) => modClearFileOf_(giftsDef_(), req, user), write: true }
       }
    };
 }
@@ -200,6 +205,62 @@ function gftClaim_(req, user) {
 }
 function gftClaimOf_(def, wish) {
    return modRows_(def, "gifts").find(g => { const w = g["Wish ID"] === wish["Wish ID"] ? gftWishOf_(g) : null; return !!w; }) || null;
+}
+
+// ------------------------------------------------------------
+// Pictures on wishes: Drive ▸ Wishlist & Gifts ▸ Photos
+// ------------------------------------------------------------
+function gftFolders_() {
+   const id = PropertiesService.getScriptProperties().getProperty("GFT_PHOTOS_FOLDER");
+   if (!id) throw coreError_("SETUP", "Wishlist pictures aren't set up. Run wishlistUpdate().");
+   return { wishes: { id: id, label: "Wish" } };
+}
+const gftNameOf_ = row => gftName_(row["Owner"]) + " – " + row["Item"];
+function gftUpload_(req, user) {
+   const def = giftsDef_();
+   const row = modFind_(def, req.table, req.id);
+   modCheckSeen_(def, req.table, row, user);
+   return modUploadTo_(def, gftFolders_(), req, user, gftNameOf_, () => vehToday_());
+}
+function gftFileName_(req, user) {
+   const def = giftsDef_(), folders = gftFolders_();
+   if (!folders[req.table]) throw coreError_("BAD_REQUEST", "That can't have a file.");
+   return modFileNamePreview_(def, req, user, row => modUploadBase_(def, folders, req, row, gftNameOf_, () => vehToday_()));
+}
+// Like modServeFile_, but only pictures on wishes this person may see.
+function gftServeFile_(req, user) {
+   const def = giftsDef_();
+   const fileId = String(req.fileId || "");
+   if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw coreError_("BAD_REQUEST", "Unknown file.");
+   if (!coreCan_(user, "gifts", "wishlists", "view")) throw coreError_("FORBIDDEN", "You don't have access to wishlists.");
+   modPrefetch_(def);
+   const found = modRows_(def, "wishes").some(w => String(w["Photo"] || "").indexOf("/d/" + fileId + "/") !== -1 && !gftHidden_("wishes", w, user));
+   if (!found) throw coreError_("NOT_FOUND", "That file isn't linked to anything you can see.");
+   let blob;
+   try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { throw coreError_("NOT_FOUND", "The file couldn't be found in Drive (it may have been moved or deleted)."); }
+   return { file: { mimeType: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()), name: blob.getName() } };
+}
+
+// Run once from the script editor (safe to run again): adds the Picture column to Wishes, makes the
+// Photos folder, and puts every Collectibles item marked "I want this" on its owner's wishlist.
+function wishlistUpdate() {
+   const out = [], def = giftsDef_();
+   const owner = coreGetUsers_(true).find(u => u.id === "USR-1") || coreGetUsers_(true).find(u => u.admin);
+   modBuildTabs_(def);
+   out.push("Wishes tab up to date");
+   const props = PropertiesService.getScriptProperties();
+   if (!props.getProperty("GFT_PHOTOS_FOLDER")) {
+      const m = coreModules_().find(x => x.key === "gifts");
+      if (!m || !m.folderId) throw new Error("Wishlist & Gifts has no Folder ID on the Modules tab.");
+      props.setProperty("GFT_PHOTOS_FOLDER", DriveApp.getFolderById(m.folderId).createFolder("Photos").getId());
+      out.push("Photos folder made");
+   }
+   MOD_ROWS = {};
+   if (typeof colWantSyncAll_ === "function" && coreModules_().some(x => x.key === "collectibles" && x.spreadsheetId)) out.push("Collectibles wants added to wishlists: " + colWantSyncAll_(owner));
+   coreFlushLog_();
+   SpreadsheetApp.flush();
+   console.log("Wishlist update done | " + out.join(" | "));
+   return out.join(" | ");
 }
 
 // ------------------------------------------------------------
