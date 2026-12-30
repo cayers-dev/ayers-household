@@ -125,7 +125,8 @@ function collectiblesDef_() {
          upload:    { fn: colUpload_, write: true },
          fileName:  { fn: colFileName_ },
          clearFile: { fn: (req, user) => modClearFileOf_(collectiblesDef_(), req, user), write: true },
-         adoptPhoto: { fn: colAdoptPhoto_, write: true }
+         adoptPhoto: { fn: colAdoptPhoto_, write: true },
+         webPhotos: { fn: colWebPhotos_ }   // takes the save lock itself, only after the downloads
       }
    };
 }
@@ -523,6 +524,114 @@ function colAdoptPhoto_(req, user) {
    const w = colWishOf_(modFind_(def, "items", item["Item ID"]));
    if (w && !w["Photo"]) modChange_(giftsDef_(), "wishes", w, { "Photo": url }, user, "Add file");
    return { url: url };
+}
+// req: { items: [{ itemId, url }], test } -> { results: [{ itemId, ok, url | skipped | error, bytes, type }] }
+// Copies pictures from the web straight into Collectibles ▸ Photos and makes each one its item's Photo.
+// Admins only, COL_WEB_MAX at a time, only from COL_WEB_HOSTS. Items that already have a Photo are skipped,
+// so a long run can stop and pick up again. test: true saves each file, reads it back and puts it in
+// Drive's trash; no item is looked up or changed.
+const COL_WEB_MAX = 20;
+const COL_WEB_BYTES = 8 * 1024 * 1024;
+const COL_WEB_HOSTS = ["funko.com", "www.funko.com", "static.wikia.nocookie.net"];
+function colWebUrlOk_(url) {
+   const m = /^https:\/\/([a-z0-9.-]+)\/[^\s"<>\\]*$/i.exec(url);
+   return !!m && url.length <= 1000 && COL_WEB_HOSTS.indexOf(m[1].toLowerCase()) !== -1;
+}
+// The picture type from its first bytes (what the site says it is can be wrong); "" if it isn't a JPG, PNG or WebP.
+function colPicType_(bytes) {
+   const b = bytes.slice(0, 12).map(x => x & 255), at = (i, str) => str.split("").every((ch, n) => b[i + n] === ch.charCodeAt(0));
+   if (b[0] === 255 && b[1] === 216 && b[2] === 255) return "image/jpeg";
+   if (b[0] === 137 && at(1, "PNG")) return "image/png";
+   if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+   return "";
+}
+function colWebPhotos_(req, user) {
+   if (!user.admin) throw coreError_("FORBIDDEN", "Only an admin can copy pictures from the web.");
+   const list = Array.isArray(req.items) ? req.items : [];
+   if (!list.length || list.length > COL_WEB_MAX) throw coreError_("BAD_REQUEST", "Send 1 to " + COL_WEB_MAX + " pictures at a time.");
+   const def = collectiblesDef_(), test = req.test === true, folders = colFolders_();
+   const folder = DriveApp.getFolderById(folders.items.id);
+   const byId = {}, seen = {};
+   if (!test) modRows_(def, "items").forEach(i => { byId[i["Item ID"]] = i; });
+   const results = list.map(x => {
+      const r = { itemId: String((x && x.itemId) || ""), ok: false }, url = String((x && x.url) || "");
+      if (!colWebUrlOk_(url)) r.error = "That site or link isn't allowed.";
+      else if (!test && !byId[r.itemId]) r.error = "No such item.";
+      else if (!test && seen[r.itemId]) r.error = "Listed twice.";
+      else if (!test && byId[r.itemId]["Photo"]) { r.ok = true; r.skipped = true; }
+      else r.from = url;
+      seen[r.itemId] = true;
+      return r;
+   });
+   const want = results.filter(r => r.from);
+   const ask = r => ({ url: r.from, muteHttpExceptions: true, followRedirects: false });
+   let got = [];
+   if (want.length) {
+      // One bad address fails a whole fetchAll, so then they're fetched one by one.
+      try { got = UrlFetchApp.fetchAll(want.map(ask)); }
+      catch (e) { got = want.map(r => { try { return UrlFetchApp.fetch(r.from, { muteHttpExceptions: true, followRedirects: false }); } catch (e2) { return null; } }); }
+   }
+   const saved = [];
+   want.forEach((r, n) => {
+      const res = got[n];
+      delete r.from;
+      if (!res) { r.error = "The picture couldn't be reached."; return; }
+      if (res.getResponseCode() !== 200) { r.error = "The site answered " + res.getResponseCode() + "."; return; }
+      const bytes = res.getContent(), type = colPicType_(bytes);
+      r.bytes = bytes.length; r.type = type;
+      if (!type) { r.error = "That isn't a JPG, PNG or WebP picture."; return; }
+      if (bytes.length > COL_WEB_BYTES) { r.error = "That picture is too large."; return; }
+      try {
+         const item = byId[r.itemId];
+         const base = test ? "TEST web picture " + (n + 1) : modUploadBase_(def, folders, { table: "items", field: "Photo" }, item, colNameOf_, () => vehToday_());
+         const file = folder.createFile(Utilities.newBlob(bytes, type, modFileName_("", base, type)));
+         if (test) {
+            try { r.ok = file.getSize() === bytes.length && file.getMimeType() === type; if (!r.ok) r.error = "Drive's copy doesn't match."; }
+            finally { file.setTrashed(true); }
+            return;
+         }
+         saved.push({ r: r, file: file });
+         file.setDescription(r.itemId + " · copied from the web by " + user.name + " (" + user.id + ") via Ayers Household");
+      } catch (e) { r.error = "Drive couldn't save it."; }
+   });
+   const ready = saved.filter(s => !s.r.error);
+   try {
+      if (ready.length) coreWrite_(() => {
+         // Read again under the lock: someone may have added a photo or deleted the item meanwhile.
+         const now = {}, sheet = modSheet_(def, def.tables.items);
+         coreGridDirty_(sheet);
+         modForget_(def, "items");
+         modRows_(def, "items").forEach(i => { now[i["Item ID"]] = i; });
+         ready.forEach(s => {
+            const item = now[s.r.itemId];
+            if (!item) { s.r.error = "No such item."; return; }
+            if (item["Photo"]) { s.r.ok = true; s.r.skipped = true; return; }
+            const url = "https://drive.google.com/file/d/" + s.file.getId() + "/view";
+            s.used = true;   // from here the item may link the file, so it's never trashed
+            coreWriteChanges_(sheet, item._row, item, { "Photo": url, "Updated By": user.id, "Updated At": new Date() });
+            s.r.ok = true; s.r.url = url;
+            const w = colWishOf_(item);
+            if (w && !w["Photo"]) modChange_(giftsDef_(), "wishes", w, { "Photo": url }, user, "Add file");
+         });
+         modForget_(def, "items");
+         const done = ready.filter(s => s.r.url).map(s => s.r.itemId);
+         if (done.length) modLog_(def, user, "Add file", def.tables.items.label, done.length + " pictures from the web", done.join(", "));
+      });
+   } finally {
+      saved.filter(s => !s.used).forEach(s => { try { s.file.setTrashed(true); } catch (e) { /* left in Photos */ } });
+   }
+   return { results: results };
+}
+// Run from the script editor to check the step above: two real pictures and two that must be refused. Changes no items.
+function webPhotosTest() {
+   const user = coreGetUsers_().find(u => u.id === "USR-1");
+   const out = colWebPhotos_({ test: true, items: [
+      { itemId: "funko.com", url: "https://funko.com/dw/image/v2/BGTS_PRD/on/demandware.static/-/Sites-funko-master-catalog/default/dw1f8ace6f/images/funko/upload/1/86634_POPDisney_Zootopia2_JudyHopps_GLAM-WEB.png?sw=800&sh=800" },
+      { itemId: "fan wiki", url: "https://static.wikia.nocookie.net/funko/images/1/19/Judy_361-FunkoweenFunkoPop_DigitalReleaseLE1900Pcs.png/revision/latest?cb=20250603093949" },
+      { itemId: "other site (must fail)", url: "https://example.com/a.png" },
+      { itemId: "not a picture (must fail)", url: "https://funko.com/robots.txt" }
+   ] }, Object.assign({}, user, { admin: true }));
+   console.log(JSON.stringify(out.results, null, 1));
 }
 function colFileName_(req, user) {
    const def = collectiblesDef_(), folders = colFolders_();
