@@ -81,6 +81,7 @@ function doPost(e) {
       user = req.session ? coreVerifySession_(req.session) : coreVerifyUser_(req.idToken);
       if (reads.length) { try { modPrefetchMany_(reads); } catch (e) { /* each read happens later as usual */ } }
       const result = coreRoute_(req, user);
+      if (req.action !== "files" && !/\.file$/.test(String(req.action))) modSignFiles_(result, user);   // signed picture links
       coreFlushLog_();
       coreBumpTouched_();
       coreLearnReads_(readsKey, reads);
@@ -119,6 +120,7 @@ function coreRoute_(req, user) {
       case "setChangeLog":     return coreWrite_(() => coreSetChangeLog_(req, user));
       case "changeLog":        return coreReadChangeLog_(req, user);
       case "links":            return coreLinks_(req, user);
+      case "files":            return modFiles_(req, user);   // pictures by signed link, up to 8 at once
       // Modules (Modules.gs): shared add / edit / delete for every module's tables
       case "modAdd":           return modReply_(req, user, () => modAdd_(req, user));
       case "modUpdate":        return modReply_(req, user, () => modUpdate_(req, user));

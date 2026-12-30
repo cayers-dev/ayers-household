@@ -9,7 +9,7 @@
   const CFG = window.HH_CONFIG || {};
   const TOKEN_KEY = "hh_id_token";     // Google sign-in pass (only until the server gives a session)
   const SESSION_KEY = "hh_session";    // the app's own session: { token, exp }
-  const APP_VERSION = "115";
+  const APP_VERSION = "116";
 
   const state = {
     token: null, session: null, sessionExp: 0,
@@ -184,6 +184,7 @@
       const e = new Error("The server sent an unexpected response."); e.code = "ERROR"; throw e;
     }
     if (json && json.session) setSession(json.session);
+    if (json && json.fileSigs) window.HH_FILESIGS = Object.assign(window.HH_FILESIGS || {}, json.fileSigs);   // signed picture links
     if (json && json.perm) notePerm(json.perm);
     if (!json.ok) {
       const e = new Error(json.message || "Something went wrong.");
@@ -432,6 +433,7 @@
   function signOut() {
     clearToken(); forgetBoot();
     if (window.HH_MOD && HH_MOD.clearFileStore) HH_MOD.clearFileStore();   // photos kept on this device go too
+    window.HH_FILESIGS = {};
     state.me = null; state.admin = null; state.log = null;
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     location.hash = "";

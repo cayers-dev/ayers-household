@@ -376,12 +376,35 @@
     return '<img class="' + esc(cls || "file-thumb") + '" alt="" data-file-id="' + esc(id) + '" data-file-mod="' + esc(ctx.key) + '"' + (c && c.url ? ' src="' + c.url + '"' : "") +
       ' role="button" tabindex="0" data-file-open="' + esc(id) + '">';
   }
-  // At most 4 at a time, so a long list doesn't swamp the server.
+  // Old-style requests (one picture each, checked against the spreadsheet): at most 4 at a time.
   const queue = []; let active = 0;
   function pump() {
     while (active < 4 && queue.length) {
       const job = queue.shift(); active++;
       job().finally(() => { active--; pump(); });
+    }
+  }
+  const queued = fn => new Promise((resolve, reject) => { queue.push(() => fn().then(resolve, reject)); pump(); });
+  // Signed links (fileSigs in every reply): up to 8 small pictures per "files" request, 3 requests at a time.
+  const sigOf = id => (window.HH_FILESIGS || {})[id] || "";
+  const batchWait = []; let batchTimer = null, batchesOut = 0;
+  function viaBatch(id, size, sig) {
+    return new Promise((resolve, reject) => {
+      batchWait.push({ id: id, size: size, sig: sig, resolve: resolve, reject: reject });
+      if (batchWait.length >= 8) flushBatch();
+      else if (!batchTimer) batchTimer = setTimeout(flushBatch, 30);
+    });
+  }
+  function flushBatch() {
+    clearTimeout(batchTimer); batchTimer = null;
+    while (batchesOut < 3 && batchWait.length) {
+      // A whole photo goes on its own; small ones go 8 at a time.
+      const list = batchWait[0].size === "full" ? batchWait.splice(0, 1) : batchWait.splice(0, Math.min(8, batchWait.findIndex(x => x.size === "full") === -1 ? 8 : batchWait.findIndex(x => x.size === "full")));
+      batchesOut++;
+      C.api("files", { items: list.map(x => ({ fileId: x.id, size: x.size, sig: x.sig })) })
+        .then(r => list.forEach(x => { const f = r.files && r.files[x.id + "|" + x.size]; if (f && f.data) x.resolve(f); else x.reject(new Error((f && f.error) || "MISSING")); }))
+        .catch(e => list.forEach(x => x.reject(e)))
+        .finally(() => { batchesOut--; if (batchWait.length) flushBatch(); });
     }
   }
   const showAll = (id, size, url) => $$('img[data-file-id="' + id + '"]').forEach(x => { if (sizeOf(x) === size && x.getAttribute("src") !== url) x.src = url; });
@@ -391,32 +414,32 @@
     if (pending[key]) return pending[key];
     const tries = c && c.error ? c.tries : 0;
     fileCache[key] = { loading: true, tries: tries };
-    pending[key] = new Promise((resolve, reject) => {
-      queue.push(async () => {
-        try {
-          let blob = null, name = "";
-          try { const hit = await (await store()).match(storeReq(id, size)); if (hit) { blob = await hit.blob(); name = decodeURIComponent(hit.headers.get("X-File-Name") || ""); } } catch (e) { /* not kept here */ }
-          if (!blob) {
-            const r = await C.api(mod + ".file", { fileId: id, size: size });
-            const bin = atob(r.file.data), arr = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-            blob = new Blob([arr], { type: r.file.mimeType }); name = r.file.name || "";
-            try { await (await store()).put(storeReq(id, size), new Response(blob, { headers: { "Content-Type": blob.type, "X-File-Name": encodeURIComponent(name) } })); } catch (e) { /* storage full or off: fine */ }
-          }
-          const entry = { url: URL.createObjectURL(blob), mime: blob.type, name: name };
-          fileCache[key] = entry;
-          if (entry.mime === "application/pdf") C.render(); else showAll(id, size, entry.url);
-          resolve(entry);
-        } catch (e) {
-          fileCache[key] = { error: true, tries: tries + 1, at: Date.now() };
-          $$('img[data-file-id="' + id + '"]').forEach(x => { if (sizeOf(x) === size) { x.classList.add("file-missing"); delete x.dataset.fileSeen; } });
-          // A photo that didn't load is tried again after a few seconds (up to 4 times).
-          if (tries + 1 < 4) setTimeout(() => hydrateFiles(), 9000);
-          reject(e);
-        } finally { delete pending[key]; }
-      });
-      pump();
-    });
+    pending[key] = (async () => {
+      try {
+        let blob = null, name = "";
+        try { const hit = await (await store()).match(storeReq(id, size)); if (hit) { blob = await hit.blob(); name = decodeURIComponent(hit.headers.get("X-File-Name") || ""); } } catch (e) { /* not kept here */ }
+        if (!blob) {
+          let f = null;
+          const sig = sigOf(id);
+          if (sig) { try { f = await viaBatch(id, size, sig); } catch (e) { f = null; } }   // expired or refused: the old way
+          if (!f) f = (await queued(() => C.api(mod + ".file", { fileId: id, size: size }))).file;
+          const bin = atob(f.data), arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          blob = new Blob([arr], { type: f.mimeType }); name = f.name || "";
+          try { await (await store()).put(storeReq(id, size), new Response(blob, { headers: { "Content-Type": blob.type, "X-File-Name": encodeURIComponent(name) } })); } catch (e) { /* storage full or off: fine */ }
+        }
+        const entry = { url: URL.createObjectURL(blob), mime: blob.type, name: name };
+        fileCache[key] = entry;
+        if (entry.mime === "application/pdf") C.render(); else showAll(id, size, entry.url);
+        return entry;
+      } catch (e) {
+        fileCache[key] = { error: true, tries: tries + 1, at: Date.now() };
+        $$('img[data-file-id="' + id + '"]').forEach(x => { if (sizeOf(x) === size) { x.classList.add("file-missing"); delete x.dataset.fileSeen; } });
+        // A photo that didn't load is tried again after a few seconds (up to 4 times).
+        if (tries + 1 < 4) setTimeout(() => hydrateFiles(), 9000);
+        throw e;
+      } finally { delete pending[key]; }
+    })();
     pending[key].catch(() => {});
     return pending[key];
   }
