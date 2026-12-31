@@ -18,7 +18,8 @@ const CORE_CONFIG = {
    clientId: "772806134687-do01tquteqe9iufotr239c2dqsf100ef.apps.googleusercontent.com",
    appName: "Ayers Household",
    // Signed out after this many minutes without using the app (each request renews it).
-   sessionMinutes: 60,
+   // Keep app.js SESSION_HOURS the same.
+   sessionMinutes: 24 * 60,
    tabs: {
       users: "Users",
       modules: "Modules",
@@ -205,7 +206,7 @@ function coreVerifySession_(token) {
    if (parts.length !== 2 || coreSessionSig_(parts[0]) !== parts[1]) throw coreError_("AUTH", "Please sign in again.");
    let data;
    try { data = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString()); } catch (e) { throw coreError_("AUTH", "Please sign in again."); }
-   if (!data || !data.e || !(Number(data.x) > Date.now())) throw coreError_("AUTH", "You were signed out after an hour without using the app. Please sign in again.");
+   if (!data || !data.e || !(Number(data.x) > Date.now())) throw coreError_("AUTH", "You were signed out after " + Math.round(CORE_CONFIG.sessionMinutes / 60) + " hours without using the app. Please sign in again.");
    return coreUserByEmail_(String(data.e).toLowerCase());
 }
 
