@@ -253,7 +253,12 @@
     if (d.events && can("schedule", "add")) actions.push('<button class="btn" data-hk="add-event">' + ICONS.plus + 'Schedule</button>');
     const tiles = [];
     if (d.earnings) tiles.push(tile("#/hockey/earnings", IC.chore, "Earnings", plural(d.earnings.length, "entry", "entries") + " · " + money(earnTotal)));
-    if (d.plan) tiles.push(tile("#/hockey/plan/" + monthKey, IC.calendar, "Chore plan", planned.length ? plural(planned.filter(p => p["Status"] !== "Done").length, "planned chore") + " this month" : "Plan the month"));
+    if (d.plan) {
+      const cw = (d.weeks || []).find(w => w.state === "current");
+      if (cw) { const open = (d.plan || []).filter(p => { const x = String(p["Date"]).slice(0, 10); return p["Status"] !== "Done" && x >= cw.start && x <= cw.end; }).length;
+        tiles.push(tile("#/hockey/plan", IC.calendar, "Chore plan", open ? plural(open, "planned chore") + " this week" : "Plan this week")); }
+      else tiles.push(tile("#/hockey/plan/" + monthKey, IC.calendar, "Chore plan", planned.length ? plural(planned.filter(p => p["Status"] !== "Done").length, "planned chore") + " this month" : "Plan the month"));
+    }
     if (d.status && d.status.monthly) tiles.push(tile("#/hockey/weeks", IC.chart, "Monthly totals", d.status.totals.diff < -0.005 ? money(-d.status.totals.diff) + " short" : "On track"));
     else if (d.status) tiles.push(tile("#/hockey/weeks", IC.chart, "Weekly totals", d.status.consequencesOff ? "Consequences off" : "Consequence level " + d.status.level));
     if (d.expenses) tiles.push(tile("#/hockey/expenses", IC.receipt, "Expenses", money(billable) + " billable"));
@@ -293,75 +298,216 @@
     return { title: "Earnings", back: true, html: html };
   }
 
-  function viewPlan(month) {
+  // ---------- Chore plan: by week (default, the season's chore weeks; 1–4 at once) or by month ----------
+  // Tick chores, then Mark done (each dated, today unless changed). Editors and admins can untick a
+  // logged chore (its Earnings entry is removed).
+  const picked = new Set();
+  const planPrice = p => { const c = choreById(p["Chore ID"]); return c ? Number(c["Amount"]) : 0; };
+  const planName = p => (choreById(p["Chore ID"]) || {})["Chore"] || p["Chore Name"] || "Chore";
+  const addDays = (iso, n) => { const t = parseIso(iso); t.setDate(t.getDate() + n); return isoDay(t); };
+  // The season's chore weeks: from Weekly totals when sent, else 7-day blocks from the season's start.
+  function planWeeks() {
+    const d = D();
+    if (d.weeks && d.weeks.length) return d.weeks;
+    const s = season();
+    if (!s || !s["Start Date"] || !s["End Date"]) return [];
+    const out = [], end = String(s["End Date"]).slice(0, 10);
+    for (let st = String(s["Start Date"]).slice(0, 10), n = 1; st <= end; st = addDays(st, 7), n++) {
+      const en = addDays(st, 6);
+      out.push({ n: n, start: st, end: en, state: en < today() ? "done" : st > today() ? "future" : "current", noTarget: true });
+    }
+    return out;
+  }
+  // A week's target: week required + past due (coming weeks: projected past due).
+  const wkTarget = w => w.noTarget ? null : w.state === "future" ? (w.target !== undefined && w.projected ? w.target : w.weeklyRequired) : (w.target !== undefined ? w.target : w.weeklyRequired);
+  const wkEarned = w => w.state === "future" ? 0 : Number(w.weeklyEarned) || 0;
+  const wkTargetNote = w => {
+    if (w.noTarget) return "";
+    const add = Number(w.pastDueAdd) || 0;
+    if (w.state === "future") return add ? money(w.weeklyRequired) + " + " + money(add) + " past due · estimate" : "estimate";
+    return add && w.pastDue ? money(w.weeklyRequired) + " week required + " + money(add) + " past due" : "";
+  };
+  const plansIn = (from, to) => (D().plan || []).filter(p => { const day = String(p["Date"]).slice(0, 10); return day >= from && day <= to; });
+  const openAmt = list => list.filter(p => p["Status"] !== "Done").reduce((x, p) => x + planPrice(p), 0);
+  const kv = (label, value, cls, note, span) => '<div' + (span ? ' class="hk-span2"' : "") + '><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : "") + '>' + value + '</b>' + (note ? '<em>' + esc(note) + '</em>' : "") + '</div>';
+  const toPlanCell = n => n > 0.005 ? kv("Still to plan", money(n), "neg") : kv("Still to plan", n < -0.005 ? money(-n) + " over" : "Covered", "pos");
+
+  // One day: its chores with check boxes, and + to plan one.
+  function planDayRow(day, opts) {
+    const d = D(), t0 = today(), admin = C.isAdmin();
+    const mine = (d.plan || []).filter(p => String(p["Date"]).slice(0, 10) === day);
+    const canTick = can("earnings", "add"), canUndo = !!d.editor && !closedLock();
+    const canPlan = M.tableCan(ctx, "plan", "add") && (day >= t0 || admin);
+    const rows = mine.map(p => {
+      const done = p["Status"] === "Done", id = esc(p["Plan ID"]), name = planName(p);
+      const canEdit = M.tableCan(ctx, "plan", "edit", p), canDel = M.tableCan(ctx, "plan", "delete", p);
+      const box = '<label class="hk-pbox"><input type="checkbox" data-hk="' + (done ? "plan-undo" : "pick") + '" data-id="' + id + '" aria-label="' + esc((done ? "Logged: " : "Done: ") + name) + '"' +
+        (done || picked.has(p["Plan ID"]) ? " checked" : "") + ((done ? !canUndo : !canTick) ? " disabled" : "") + '></label>';
+      return '<div class="hk-prow' + (done ? " done" : "") + '">' + box +
+        (canEdit ? '<button type="button" class="hk-pname" data-hk="plan-edit" data-id="' + id + '">' + esc(name) + '</button>' : '<span class="hk-pname">' + esc(name) + '</span>') +
+        (done ? '<span class="hk-logged">Logged</span>' : "") + '<b>' + money(planPrice(p)) + '</b>' +
+        (canDel ? '<button type="button" class="hk-chip-x" data-hk="plan-del" data-id="' + id + '" aria-label="Remove ' + esc(name) + ' from the plan">' + ICONS.close + '</button>' : "") + '</div>';
+    }).join("");
+    return '<div class="hk-pday' + (day === t0 ? " today" : "") + (opts && opts.compact ? " compact" : "") + '"><div class="hk-pday-h"><b>' + esc(fmtDay(day)) + '</b>' + (day === t0 ? '<span class="hk-today">Today</span>' : "") +
+      (canPlan ? '<button type="button" class="hk-add" data-hk="plan-add" data-date="' + day + '" aria-label="Plan a chore on ' + esc(fmtDay(day)) + '">' + ICONS.plus + '</button>' : "") + '</div>' +
+      (rows ? '<div class="hk-prows">' + rows + '</div>' : "") + '</div>';
+  }
+  const daysOf = (from, to) => { const out = []; for (let x = from; x <= to; x = addDays(x, 1)) out.push(x); return out; };
+
+  function planHead(mode, weekly) {
+    return '<div class="hk-plan-top">' + (weekly ? '<div class="hk-seg" role="group" aria-label="Plan by">' +
+        '<a href="#/hockey/plan/w" class="' + (mode === "week" ? "on" : "") + '">Week</a><a href="#/hockey/plan/' + today().slice(0, 7) + '" class="' + (mode === "month" ? "on" : "") + '">Month</a></div>' : "") +
+      (mode === "week" ? '<label class="hk-show">Show <select data-hk="plan-n">' + [1, 2, 3, 4].map(n => '<option value="' + n + '"' + (n === hk.planN ? " selected" : "") + '>' + plural(n, "week") + '</option>').join("") + '</select></label>' : "") + '</div>';
+  }
+  function pickBar() {
+    if (!picked.size) return "";
+    const list = (D().plan || []).filter(p => picked.has(p["Plan ID"]));
+    return '<div class="hk-pickbar"><div><b>' + list.length + ' picked · ' + money(list.reduce((x, p) => x + planPrice(p), 0)) + '</b><button type="button" class="link-btn" data-hk="pick-clear">Clear</button></div>' +
+      '<button type="button" class="btn primary" data-hk="pick-done">Mark done</button></div>';
+  }
+  const planHint = () => '<p class="hint hk-plan-hint">' + (can("earnings", "add") ? "Tick chores, then Mark done. Each one is logged to Earnings. Chores planned for later days can be ticked early." : "") +
+    (C.isAdmin() ? "" : " Chores can be planned for today or later.") + (D().editor ? " Untick a logged chore to undo it." : "") + ' Prices shown are today’s chore prices.</p>';
+
+  function viewPlan(a1, a2, a3) {
     const d = D();
     if (!d.plan) return noAccess("Chore plan");
-    month = /^\d{4}-\d{2}$/.test(month || "") ? month : today().slice(0, 7);
+    const weekly = !d.months && !(d.status && d.status.monthly) && (season() || {})["Tracking"] !== "Monthly";
+    if (/^\d{4}-\d{2}$/.test(a1 || "") || !weekly) return viewPlanMonth(/^\d{4}-\d{2}$/.test(a1 || "") ? a1 : today().slice(0, 7), weekly);
+    const weeks = planWeeks();
+    if (!weeks.length) return viewPlanMonth(today().slice(0, 7), weekly);
+    if (a3 && /^[1-4]$/.test(a3)) hk.planN = Number(a3);
+    hk.planN = hk.planN || 1;
+    let i = weeks.findIndex(w => w.start === a2);
+    if (i < 0) i = weeks.findIndex(w => w.state === "current");
+    if (i < 0) i = weeks[0].start > today() ? 0 : weeks.length - 1;   // before or after the season
+    const shown = weeks.slice(i, i + hk.planN);
+    const prev = weeks[Math.max(0, i - hk.planN)], next = weeks[Math.min(weeks.length - 1, i + hk.planN)];
+    const first = shown[0], last = shown[shown.length - 1];
+    const title = shown.length > 1 ? "Weeks " + first.n + "–" + last.n : "Week " + first.n + (first.state === "current" ? " · This week" : "");
+    const nav = '<div class="hk-month-nav">' +
+      (i > 0 ? '<a class="icon-btn" href="#/hockey/plan/w/' + prev.start + '" aria-label="Earlier weeks">' + ICONS.back + '</a>' : '<span class="icon-btn" aria-hidden="true"></span>') +
+      '<div class="hk-nav-t"><b>' + esc(title) + '</b><span>' + esc(fmtDay(first.start) + " – " + fmtDay(last.end)) + '</span></div>' +
+      (i + hk.planN < weeks.length ? '<a class="icon-btn" href="#/hockey/plan/w/' + next.start + '" aria-label="Later weeks">' + ICONS.next + '</a>' : '<span class="icon-btn" aria-hidden="true"></span>') + '</div>';
+    // Each week: target, earned, planned (not done), still to earn/plan.
+    const sum = w => {
+      const tgt = wkTarget(w), earned = wkEarned(w), open = openAmt(plansIn(w.start, w.end));
+      return { tgt: tgt, earned: earned, open: open, toPlan: tgt === null || w.state === "done" ? null : tgt - earned - open };
+    };
+    const weekCard = (w, big) => {
+      const s = sum(w);
+      let cells;
+      if (s.tgt === null) cells = kv("Planned (not done)", money(s.open));
+      else if (w.state === "done") cells = kv("Week target", money(s.tgt), "", wkTargetNote(w), true) + kv("Earned", money(s.earned)) + kv(s.earned + 0.005 >= s.tgt ? "Over by" : "Short by", money(Math.abs(s.earned - s.tgt)), s.earned + 0.005 >= s.tgt ? "pos" : "neg");
+      else cells = kv("Week target", money(s.tgt), "", wkTargetNote(w), true) + kv(w.state === "current" ? "Earned this week" : "Earned", money(s.earned)) + kv("Planned (not done)", money(s.open)) +
+        (w.state === "current" ? kv("Still to earn", money(Math.max(0, s.tgt - s.earned))) : "") + toPlanCell(s.toPlan);
+      return '<div class="card hk-kv hk-plan-sum' + (big ? "" : " small") + '">' + cells + '</div>';
+    };
+    let html = planHead("week", true) + nav;
+    if (shown.length > 1) {
+      const all = shown.map(sum), hasT = all.every(x => x.tgt !== null);
+      const tgt = all.reduce((x, y) => x + (y.tgt || 0), 0), earned = all.reduce((x, y) => x + y.earned, 0), open = all.reduce((x, y) => x + y.open, 0);
+      const toPlan = all.reduce((x, y) => x + (y.toPlan === null ? 0 : y.toPlan), 0);
+      html += '<div class="card hk-kv hk-plan-sum hk-plan-all">' + (hasT ? kv(plural(shown.length, "week") + " · target", money(tgt), "", shown.map(w => money(wkTarget(w))).join(" + "), true) + kv("Earned", money(earned)) : "") +
+        kv("Planned (not done)", money(open)) + (hasT ? toPlanCell(toPlan) : "") + '</div>' + planHint();
+      shown.forEach(w => {
+        html += '<div class="hk-wk-title"><b>Week ' + w.n + (w.state === "current" ? " · This week" : "") + '</b><span>' + esc(fmtDay(w.start) + " – " + fmtDay(w.end)) + '</span></div>' +
+          weekCard(w, false) + '<div class="card hk-pdays">' + daysOf(w.start, w.end).map(x => planDayRow(x, { compact: true })).join("") + '</div>';
+      });
+    } else {
+      html += weekCard(first, true) + planHint() + '<div class="card hk-pdays">' + daysOf(first.start, first.end).map(x => planDayRow(x)).join("") + '</div>';
+    }
+    return { title: "Chore plan", back: true, html: html + pickBar(), keepScroll: true };
+  }
+
+  function viewPlanMonth(month, weekly) {
+    const d = D();
     const [y, m] = month.split("-").map(Number);
     const first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
     const prev = isoDay(new Date(y, m - 2, 1)).slice(0, 7), next = isoDay(new Date(y, m, 1)).slice(0, 7);
-    const items = d.plan.filter(p => String(p["Date"]).slice(0, 7) === month);
-    const price = p => { const c = choreById(p["Chore ID"]); return c ? Number(c["Amount"]) : 0; };
-    // Earned this month; planned = chores not yet done (done ones are already in earned).
     const t0 = today();
-    const earned = (d.earnings || []).filter(e => String(e["Date"]).slice(0, 7) === month).reduce((s, e) => s + (Number(e["Amount"]) || 0), 0);
-    const open = items.filter(p => p["Status"] !== "Done");
-    const plannedTotal = open.reduce((s, p) => s + price(p), 0);
-    const plannedAhead = open.filter(p => String(p["Date"]).slice(0, 10) >= t0).reduce((s, p) => s + price(p), 0);
-    // Month target: each week's target with its past due (coming weeks: projected past due).
-    // Still to plan looks forward: what's left of this week's target + the coming weeks this month - chores planned from today.
-    let target, ahead, past;
+    const monthFrom = month + "-01", monthTo = month + "-" + String(days).padStart(2, "0");
+    // A week belongs to the month holding most of its days (its Thursday).
+    const monthOf = w => addDays(w.start, 3).slice(0, 7);
+    const wk = weekly ? planWeeks().filter(w => monthOf(w) === month) : [];
+    const from = wk.length ? wk[0].start : monthFrom, to = wk.length ? wk[wk.length - 1].end : monthTo;
+    const items = plansIn(from, to);
+    const earned = (d.earnings || []).filter(e => { const x = String(e["Date"]).slice(0, 10); return x >= from && x <= to; }).reduce((s, e) => s + (Number(e["Amount"]) || 0), 0);
+    const open = openAmt(items);
+    let target = null, past = false;
     if (d.months) {
       const mo = d.months.find(x => x.start.slice(0, 7) === month) || {};
-      target = mo.toEarn || 0;
-      past = mo.state === "done";
-      ahead = past ? 0 : Math.max(0, (mo.toEarn || 0) - earned);
+      target = mo.toEarn || 0; past = mo.state === "done";
+    } else if (wk.length && !wk[0].noTarget) {
+      target = wk.reduce((s, w) => s + wkTarget(w), 0); past = wk.every(w => w.state === "done");
+    }
+    const toPlan = target === null ? null : target - earned - open;
+    const sumHtml = '<div class="card hk-kv hk-plan-sum">' +
+      (target !== null ? kv("Month target", money(target), "", wk.length ? plural(wk.length, "week") + " · weeks " + wk[0].n + "–" + wk[wk.length - 1].n : "", true) : "") +
+      kv("Earned this month", money(earned)) + kv("Planned (not done)", money(open)) +
+      (target === null ? "" : past ? kv(earned + 0.005 >= target ? "Over by" : "Short by", money(Math.abs(earned - target)), earned + 0.005 >= target ? "pos" : "neg") : toPlanCell(toPlan)) + '</div>';
+    let body = "";
+    if (wk.length) {
+      hk.monthOpen = hk.monthOpen || {};
+      body = wk.map(w => {
+        const list = plansIn(w.start, w.end), tgt = wkTarget(w);
+        const openW = hk.monthOpen[w.start] !== undefined ? hk.monthOpen[w.start] : (w.state === "current" || list.length > 0);
+        const sub = [tgt !== null ? "Target " + money(tgt) : "", list.length ? "Planned " + money(openAmt(list)) : "Nothing planned yet",
+          tgt !== null && w.state !== "done" && list.length ? "Still to plan " + money(Math.max(0, tgt - wkEarned(w) - openAmt(list))) : ""].filter(Boolean).join(" · ");
+        return '<div class="card hk-mweek">' +
+          '<button type="button" class="hk-mweek-h" data-hk="mweek" data-week="' + w.start + '" aria-expanded="' + openW + '"><span><b>Week ' + w.n + ' · ' + esc(fmtDay(w.start) + " – " + fmtDay(w.end)) + '</b><em>' + esc(sub) + '</em></span><span class="meta">' + (openW ? "Hide" : "Show") + '</span></button>' +
+          (openW ? '<div class="hk-pdays">' + daysOf(w.start, w.end).map(x => planDayRow(x, { compact: true })).join("") + '</div>' : "") + '</div>';
+      }).join("");
     } else {
-      // A week belongs to the month holding most of its days (its Thursday).
-      const monthOf = w => { const t = parseIso(w.start); t.setDate(t.getDate() + 3); return isoDay(t).slice(0, 7); };
-      const wk = (d.weeks || []).filter(w => monthOf(w) === month);
-      // Coming weeks count their projected past due too (when the server sends it).
-      const tgt = w => w.target !== undefined && (w.state !== "future" || w.projected) ? w.target : w.weeklyRequired;
-      target = wk.reduce((s, w) => s + tgt(w), 0);
-      past = wk.length > 0 && wk.every(w => w.state === "done");
-      ahead = wk.reduce((s, w) => s + (w.state === "current" ? Math.max(0, w.remaining !== undefined ? w.remaining : w.weeklyRequired - (w.weeklyEarned || 0))
-        : w.state === "future" ? tgt(w) : 0), 0);
+      body = '<div class="card hk-pdays">' + daysOf(monthFrom, monthTo).map(x => planDayRow(x, { compact: true })).join("") + '</div>';
     }
-    const toPlan = ahead - plannedAhead;
-    const canPlan = M.tableCan(ctx, "plan", "add");
-    const admin = C.isAdmin();
-    let list = "";
-    for (let i = 1; i <= days; i++) {
-      const day = isoDay(new Date(y, m - 1, i));
-      const mine = items.filter(p => String(p["Date"]).slice(0, 10) === day);
-      list += '<div class="hk-day' + (day === today() ? " today" : "") + '"><div class="hk-day-l"><b>' + i + '</b><span>' + esc(fmtDay(day, { month: undefined, day: undefined })) + '</span></div>' +
-        '<div class="hk-day-chips">' + mine.map(p => {
-          const name = (choreById(p["Chore ID"]) || {})["Chore"] || p["Chore Name"];
-          const canDel = M.tableCan(ctx, "plan", "delete", p);
-          return '<span class="hk-chipwrap' + (p["Status"] === "Done" ? " done" : "") + (canDel ? " has-x" : "") + '">' +
-            '<button class="chip hk-chip' + (p["Status"] === "Done" ? " done" : "") + '" data-hk="plan-item" data-id="' + esc(p["Plan ID"]) + '">' +
-            (p["Status"] === "Done" ? ICONS.check : "") + esc(name) + ' <span>' + money(price(p)) + '</span></button>' +
-            (canDel ? '<button class="hk-chip-x" data-hk="plan-del" data-id="' + esc(p["Plan ID"]) + '" aria-label="Remove ' + esc(name) + ' from the plan">' + ICONS.close + '</button>' : "") +
-            '</span>';
-        }).join("") +
-        (canPlan && (day >= t0 || admin) ? '<button class="chip hk-add" data-hk="plan-add" data-date="' + day + '" aria-label="Plan a chore on ' + esc(fmtDay(day)) + '">' + ICONS.plus + '</button>' : "") + '</div></div>';
-    }
-    const html =
+    const html = planHead("month", weekly) +
       '<div class="hk-month-nav"><a class="icon-btn" href="#/hockey/plan/' + prev + '" aria-label="Previous month">' + ICONS.back + '</a>' +
-        '<b>' + esc(first.toLocaleDateString(undefined, { month: "long", year: "numeric" })) + '</b>' +
+        '<div class="hk-nav-t"><b>' + esc(first.toLocaleDateString(undefined, { month: "long", year: "numeric" })) + '</b>' + (wk.length ? '<span>' + esc(fmtDay(from) + " – " + fmtDay(to)) + '</span>' : "") + '</div>' +
         '<a class="icon-btn" href="#/hockey/plan/' + next + '" aria-label="Next month">' + ICONS.next + '</a></div>' +
-      '<div class="card hk-kv hk-plan-sum">' +
-        '<div><span>Month target</span><b>' + money(target) + '</b></div>' +
-        '<div><span>Earned this month</span><b>' + money(earned) + '</b></div>' +
-        '<div><span>Planned (not done)</span><b>' + money(plannedTotal) + '</b></div>' +
-        (past ? '<div><span>' + (earned - target < -0.005 ? "Short by" : "Over by") + '</span><b class="' + (earned - target < -0.005 ? "neg" : "pos") + '">' + money(Math.abs(earned - target)) + '</b></div>'
-          : '<div><span>' + (toPlan > 0.005 ? "Still to plan" : "Covered") + '</span><b class="' + (toPlan > 0.005 ? "neg" : "pos") + '">' +
-            (toPlan > 0.005 ? money(toPlan) : toPlan < -0.005 ? money(-toPlan) + " over" : "On target") + '</b></div>') + '</div>' +
-      '<p class="hint" style="margin:8px 4px">' + (past ? "This month is over." :
-        "Still to plan = what’s left of this week’s target (including any past due) + the coming weeks’ targets this month (including estimated past due) − chores planned from today on.") +
-        ' Tap a planned chore to log it as done. Prices shown are today’s chore prices.' + (admin ? "" : " Chores can be planned for today or later.") + '</p>' +
-      '<div class="card hk-days">' + list + '</div>';
-    return { title: "Chore plan", back: true, html: html, keepScroll: true };
+      sumHtml + planHint() + (wk.length ? '<p class="hint hk-plan-hint">A week counts in the month holding most of its days.</p>' : "") + body;
+    return { title: "Chore plan", back: true, html: html + pickBar(), keepScroll: true };
+  }
+
+  // Mark done: each picked chore gets a date (today unless changed); one update logs them all.
+  function markPicked() {
+    const list = (D().plan || []).filter(p => picked.has(p["Plan ID"]) && p["Status"] !== "Done")
+      .sort((a, b) => String(a["Date"]).localeCompare(String(b["Date"])));
+    if (!list.length) { picked.clear(); C.render(); return; }
+    const t0 = today(), total = list.reduce((x, p) => x + planPrice(p), 0);
+    const rows = list.map(p => '<div class="hk-md-row"><div class="hk-md-top"><b>' + esc(planName(p)) + '</b><b>' + money(planPrice(p)) + '</b></div>' +
+      '<div class="hk-md-bot"><span class="meta">Planned ' + esc(fmtDay(p["Date"])) + (String(p["Date"]).slice(0, 10) > t0 ? " · early" : "") + '</span>' +
+      '<label>Done on <input type="date" name="d_' + esc(p["Plan ID"]) + '" value="' + t0 + '" max="' + t0 + '" required></label></div></div>').join("");
+    C.openSheet({
+      title: "Mark " + plural(list.length, "chore") + " done",
+      body: '<p class="hint" style="margin-top:0">Each is logged to Earnings on the date shown. Dates start as today; change any that were done on another day.</p>' +
+        '<div class="hk-md">' + rows + '</div>' +
+        (list.length > 1 ? '<label class="hk-md-all">Set all to <input type="date" data-md-all value="' + t0 + '" max="' + t0 + '"></label>' : "") +
+        '<div class="hk-md-total"><span>Adds to earnings</span><b>' + money(total) + '</b></div>',
+      submitLabel: "Log " + plural(list.length, "chore"),
+      onReady: form => {
+        const all = form.querySelector("[data-md-all]");
+        if (all) all.addEventListener("change", () => { if (all.value) $$('input[type="date"][name^="d_"]', form).forEach(x => { x.value = all.value; }); });
+      },
+      onSubmit: async vals => {
+        const items = list.map(p => ({ id: p["Plan ID"], date: vals["d_" + p["Plan ID"]] || t0 }));
+        await ctx.save("hockey.planDoneMany", { items: items }, "Logged " + plural(items.length, "chore") + " · " + money(total));
+        picked.clear(); C.render();
+      }
+    });
+  }
+
+  // Editors and admins: untick a logged chore -> back to planned, its earning removed.
+  async function planUndo(id, box) {
+    const p = (D().plan || []).find(x => x["Plan ID"] === id);
+    if (box) box.checked = true;
+    if (!p) return;
+    const e = (D().earnings || []).find(x => x["Earning ID"] === p["Earning ID"]);
+    const amt = e ? Number(e["Amount"]) || 0 : planPrice(p);
+    const ok = await M.confirmSheet({ title: "Undo " + planName(p) + "?",
+      message: "It goes back to planned for " + fmtDay(p["Date"]) + ", and its " + money(amt) + " entry" + (e ? " (logged " + fmtDay(e["Date"]) + ")" : "") + " is removed from Earnings.",
+      submitLabel: "Undo and remove " + money(amt), danger: true });
+    if (!ok) return;
+    try { await ctx.save("hockey.planUndo", { id: id }, "Undone: " + planName(p)); } catch (err) { toast(err.message, true); }
   }
 
   // × on a planned chore: take it off the plan (a done one asks first; its logged chore stays).
@@ -375,22 +521,6 @@
     }
     try { await ctx.save("modDelete", { table: "plan", id: id }, "Removed " + name + " from the plan"); }
     catch (err) { toast(err.message, true); }
-  }
-
-  function planItem(id) {
-    const p = (D().plan || []).find(x => x["Plan ID"] === id);
-    if (!p) return;
-    const canDone = p["Status"] !== "Done" && can("earnings", "add");
-    if (!canDone) { M.recordForm(ctx, "plan", id); return; }
-    const c = choreById(p["Chore ID"]) || {};
-    M.chooseSheet({
-      title: c["Chore"] || p["Chore Name"],
-      message: "Planned for " + fmtDay(p["Date"]) + ", worth " + money(c["Amount"]) + ".",
-      choices: [{ value: "done", label: "Mark done", primary: true }].concat(M.tableCan(ctx, "plan", "edit", p) ? [{ value: "edit", label: "Edit or delete" }] : [])
-    }).then(async a => {
-      if (a === "done") { try { await ctx.save("hockey.planDone", { id: id }, "Logged: " + (c["Chore"] || "chore")); } catch (err) { toast(err.message, true); } }
-      if (a === "edit") M.recordForm(ctx, "plan", id);
-    });
   }
 
   function viewMonths() {
@@ -464,7 +594,7 @@
       '<div class="hk-kv c3">' + kvCell("Required by week’s end", money(w.required)) + kvCell("Current earned", money(earned)) + diffCell("Difference", earned - w.required) + '</div>' +
       '</div>' +
       (evs.length ? '<div class="hk-wk-events">' + evs.map(e => '<a href="#/hockey/event/' + encodeURIComponent(e["Event ID"]) + '"><b>' + esc(fmtDay(e["Start"], { month: undefined, day: undefined })) + (fmtTime(e["Start"]) ? " " + esc(fmtTime(e["Start"])) : "") + '</b> ' + esc(ctx.title("events", e)) + '</a>').join("") + '</div>' : "") +
-      (d.plan && can("earnings", "add") ? '<div class="hk-wk-plan"><a class="link-btn" href="#/hockey/plan/' + w.start.slice(0, 7) + '">Plan chores</a></div>' : "");
+      (d.plan && can("earnings", "add") ? '<div class="hk-wk-plan"><a class="link-btn" href="#/hockey/plan/w/' + w.start + '">Plan chores</a></div>' : "");
   }
 
   // This week: week required · earned; still to earn · planned (rest of the week) · difference; then the season totals.
@@ -717,7 +847,7 @@
     }
     switch (args[0] || "") {
       case "earnings": return viewEarnings();
-      case "plan": return viewPlan(args[1]);
+      case "plan": return viewPlan(args[1], args[2], args[3]);
       case "weeks": return viewWeeks();
       case "expenses": return viewExpenses();
       case "schedule": return viewSchedule();
@@ -746,7 +876,10 @@
       case "add-expense": M.recordForm(ctx, "expenses", "", { title: "Add expense" }); break;
       case "add-event": M.recordForm(ctx, "events", "", { title: "Add to schedule" }); break;
       case "plan-add": M.recordForm(ctx, "plan", "", { title: "Plan a chore · " + fmtDay(d.date), prefill: { "Date": d.date }, hide: ["Date"] }); break;
-      case "plan-item": planItem(d.id); break;
+      case "plan-edit": M.recordForm(ctx, "plan", d.id); break;
+      case "pick-clear": picked.clear(); C.render(); break;
+      case "pick-done": markPicked(); break;
+      case "mweek": hk.monthOpen = hk.monthOpen || {}; hk.monthOpen[d.week] = el.getAttribute("aria-expanded") !== "true"; C.render(); break;
       case "plan-del": planDelete(d.id); break;
       case "exclude": toggleExclude(d.week, d.on === "1"); break;
       case "show-future": hk.showFuture = true; C.render(); break;
@@ -762,5 +895,13 @@
     if (el.dataset.hk === "season") { hk.seasonId = el.value; hk.data = null; load(el.value); C.render(); }
     if (el.dataset.hk === "earn-mine") { hk.earnMine = el.checked; C.render(); }
     if (el.dataset.hk === "exp-cat") { hk.expCat = el.value; C.render(); }
+    if (el.dataset.hk === "pick") { if (el.checked) picked.add(el.dataset.id); else picked.delete(el.dataset.id); C.render(); }
+    if (el.dataset.hk === "plan-undo") { if (!el.checked) planUndo(el.dataset.id, el); }
+    if (el.dataset.hk === "plan-n") {
+      hk.planN = Number(el.value) || 1;
+      const m = /^#\/hockey\/plan\/w\/(\d{4}-\d{2}-\d{2})/.exec(location.hash);
+      location.hash = "#/hockey/plan/w/" + (m ? m[1] : "") + (m ? "/" + hk.planN : "");
+      if (!m) C.render();
+    }
   });
 })();

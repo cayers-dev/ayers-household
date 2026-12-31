@@ -149,6 +149,8 @@ function hockeyDef_() {
       actions: {
          load:       { fn: hockeyLoad_ },
          planDone:   { fn: hockeyPlanDone_, write: true },
+         planDoneMany: { fn: hockeyPlanDoneMany_, write: true },
+         planUndo:   { fn: hockeyPlanUndo_, write: true },
          setExclude: { fn: hockeySetExclude_, write: true }
       }
    };
@@ -510,15 +512,54 @@ function hockeyLoad_(req, user) {
 }
 
 // req: { id, date? } -> logs a planned chore as earned (on its planned day unless a date is given).
+// req: { id, date } -> logs a planned chore as done (an Earnings entry dated req.date, else today).
 function hockeyPlanDone_(req, user) {
+   return hockeyPlanDoneMany_({ items: [{ id: req.id, date: req.date }] }, user).earnings[0];
+}
+
+// req: { items: [{ id, date }] } (up to 60) -> logs several planned chores at once, each dated its
+// own date (today when left out). Chores planned for later days can be ticked early.
+// All are checked before any is logged, so a bad one stops the lot.
+function hockeyPlanDoneMany_(req, user) {
    const def = hockeyDef_();
-   const plan = modFind_(def, "plan", req.id);
-   if (plan["Status"] === "Done" && plan["Earning ID"]) throw coreError_("INVALID", "That chore is already logged (" + plan["Earning ID"] + ").");
    if (!coreCan_(user, "hockey", "earnings", "add")) throw coreError_("FORBIDDEN", "You don't have access to log chores.");
-   const date = req.date ? hockeyIso_(modParseDate_(req.date)) : plan["Date"];
-   const res = modAdd_({ module: "hockey", table: "earnings", values: { "Date": date, "Chore ID": plan["Chore ID"], "Season ID": plan["Season ID"], "Notes": plan["Notes"] } }, user);
-   modChange_(def, "plan", modFind_(def, "plan", req.id), { "Status": "Done", "Earning ID": res.id }, user, "Mark done");
-   return { earningId: res.id };
+   const list = Array.isArray(req.items) ? req.items : [];
+   if (!list.length) throw coreError_("BAD_REQUEST", "Pick at least one chore.");
+   if (list.length > 60) throw coreError_("BAD_REQUEST", "Mark up to 60 chores at a time.");
+   const seen = {}, today = hockeyToday_();
+   const jobs = list.map(x => {
+      const plan = modFind_(def, "plan", String((x && x.id) || ""));
+      if (seen[plan["Plan ID"]]) throw coreError_("INVALID", "The same chore is in the list twice.");
+      seen[plan["Plan ID"]] = true;
+      if (plan["Status"] === "Done" && plan["Earning ID"]) throw coreError_("INVALID", (plan["Chore Name"] || "That chore") + " is already logged (" + plan["Earning ID"] + ").");
+      hockeyGuard_(user, "earnings", "add", null, { "Season ID": plan["Season ID"] });
+      let date = today;
+      if (x.date) { const d = modParseDate_(x.date); if (!d || isNaN(d)) throw coreError_("INVALID", "That date isn't valid."); date = hockeyIso_(d); }
+      return { plan: plan, date: date };
+   });
+   const out = [];
+   let total = 0;
+   jobs.forEach(j => {
+      const res = modAdd_({ module: "hockey", table: "earnings", values: { "Date": j.date, "Chore ID": j.plan["Chore ID"], "Season ID": j.plan["Season ID"], "Notes": j.plan["Notes"] } }, user);
+      modChange_(def, "plan", modFind_(def, "plan", j.plan["Plan ID"]), { "Status": "Done", "Earning ID": res.id }, user, "Mark done");
+      const e = modFind_(def, "earnings", res.id);
+      total += Number(e["Amount"]) || 0;
+      out.push({ earningId: res.id, planId: j.plan["Plan ID"] });
+   });
+   return { earnings: out, count: out.length, total: Math.round(total * 100) / 100 };
+}
+
+// req: { id } -> editors and admins: a done chore goes back to planned and its Earnings entry is removed.
+function hockeyPlanUndo_(req, user) {
+   const def = hockeyDef_();
+   if (!hockeyIsEditor_(user, "earnings")) throw coreError_("FORBIDDEN", "Only editors and admins can undo a logged chore.");
+   const plan = modFind_(def, "plan", req.id);
+   if (plan["Status"] !== "Done" || !plan["Earning ID"]) throw coreError_("INVALID", "That chore isn't logged.");
+   const e = modRows_(def, "earnings").find(x => x["Earning ID"] === plan["Earning ID"]);
+   if (e) modDelete_({ module: "hockey", table: "earnings", id: e["Earning ID"] }, user);   // afterDelete puts the plan back to Planned
+   const now = modFind_(def, "plan", plan["Plan ID"]);
+   if (now["Status"] === "Done") modChange_(def, "plan", now, { "Status": "Planned", "Earning ID": "" }, user, "Back to planned");
+   return { removed: e ? e["Earning ID"] : "" };
 }
 
 // req: { seasonId, weekStart, exclude, note } -> marks a week excluded from consequences (editors).
