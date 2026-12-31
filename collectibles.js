@@ -10,7 +10,7 @@
   const C = window.HH_CORE, M = window.HH_MOD;
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
-  const cv = { data: null, loading: false, error: "", filter: {}, checkoff: {}, undo: null, undoTimer: 0, q: "",
+  const cv = { data: null, loading: false, error: "", filter: {}, find: {}, findTimer: 0, checkoff: {}, undo: null, undoTimer: 0, q: "",
     ai: null, scan: null, listCol: "", wantOnly: false };
   let VIEW = {};
   try { VIEW = JSON.parse(localStorage.getItem("hh_col_view") || "{}") || {}; } catch (e) { VIEW = {}; }
@@ -236,15 +236,28 @@
       : '<a class="' + cls + '" href="#/collectibles/i/' + enc(i["Item ID"]) + '">' + inner + '</a>';
   }
   const FILTERS = [["all", "All"], ["have", "Have"], ["uncollected", "Uncollected"], ["want", "Want"], ["extras", "Extras"]];
+  // The search box inside a collection: every word must match somewhere on the item, in any order.
+  // "#213" or "213" finds the item's number (as you type it); 6 or more digits also look at the UPC.
+  const plain = s => String(s === undefined || s === null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").toLowerCase();
+  const bare = s => plain(s).replace(/^#/, "").replace(/^0+(?=\d)/, "");
+  function finder(q) {
+    const words = plain(q).split(/\s+/).filter(w => w && w !== "#");
+    if (!words.length) return null;
+    return i => {
+      const text = plain([i["Name"], i["Variant"], i["Series"], i["Team"], i["Position"], i["Notes"]].join(" ")), number = plain(i["Number"]);
+      const tokens = text.split(/[^a-z0-9]+/), starts = w => bare(number).indexOf(bare(w)) === 0;
+      return words.every(w => {
+        if (w.charAt(0) === "#") return starts(w);
+        // A plain number is the item's number, its year or a whole word, so "201" doesn't bring up everything from 2019.
+        if (/^\d+$/.test(w)) return starts(w) || String(i["Year"]) === w || tokens.indexOf(w) !== -1 || (w.length >= 6 && digits(i["UPC"]).indexOf(w) !== -1);
+        return text.indexOf(w) !== -1 || number.indexOf(w) !== -1;
+      });
+    };
+  }
   function viewCollection(cid) {
     const c = colById(cid);
     if (!c) return gone("Collection", "That collection isn’t here (or it isn’t shared with you).");
-    const cm = copyMap(), s = stats(cid, cm), edit = canChange(cid), its = itemsOf(cid).sort(itemCmp);
-    const f = cv.filter[cid] || "all", grid = (VIEW[cid] || "grid") === "grid", tick = !!cv.checkoff[cid] && edit;
-    const pass = i => f === "all" || (f === "have" ? status(i, cm) === "Have" : f === "want" ? status(i, cm) === "Want" : f === "uncollected" ? status(i, cm) !== "Have" :
-      (cm[i["Item ID"]] || []).some(x => x["For Trade"] === true));
-    const count = k => its.filter(i => k === "all" || (k === "have" ? status(i, cm) === "Have" : k === "want" ? status(i, cm) === "Want" : k === "uncollected" ? status(i, cm) !== "Have" : (cm[i["Item ID"]] || []).some(x => x["For Trade"] === true))).length;
-    const shown = its.filter(pass);
+    const cm = copyMap(), s = stats(cid, cm), edit = canChange(cid);
     let html = '<div class="card col-sum"><div class="col-sum-top"><span class="col-big">' + s.have + ' <span>of ' + s.total + '</span></span><span class="col-pct">' + s.pct + '%</span></div>' +
       '<div class="fin-bar"><span style="width:' + s.pct + '%"></span></div><div class="sub">' +
       esc([c["Category"], c["Maker"], c["Year"], mine(c) ? visText(c) : first(who(c["Owner"])) + "’s", priced(cid) && s.value ? "value " + M.money(s.value) : "", s.signed ? s.signed + " signed" : ""].filter(Boolean).join(" · ")) + '</div>' +
@@ -255,13 +268,28 @@
         (D().ai.ready && c["AI Request"] ? '<button class="btn" data-col="new-releases" data-id="' + esc(cid) + '">Check for new releases</button>' : "") +
         '<button class="btn" data-mod-edit="collections" data-id="' + esc(cid) + '">Edit</button></div>';
     }
-    html += '<div class="segmented" data-no-swipe>' + FILTERS.map(x => '<button type="button" class="' + (f === x[0] ? "on" : "") + '" data-col="filter" data-id="' + esc(cid) + '" data-v="' + x[0] + '">' + x[1] + " " + count(x[0]) + '</button>').join("") + '</div>';
+    if (s.total) html += '<label class="col-search col-find"><span class="sr-only">Search this collection</span>' + IC.search +
+      '<input type="search" data-col-find="' + esc(cid) + '" placeholder="Search this collection" value="' + esc(cv.find[cid] || "") + '" autocomplete="off" enterkeyhint="search"></label>';
+    html += '<div id="col-list">' + listHtml(c, cm, edit) + '</div>';
+    if (c["Notes"]) html += section("Notes", '<div class="card"><div class="vh-notes">' + esc(c["Notes"]) + '</div></div>');
+    html += undoHtml();
+    return { title: c["Name"], back: true, html: html };
+  }
+  // Everything under the search box (filters with their counts, view buttons, the items), so typing only redraws this part.
+  function listHtml(c, cm, edit) {
+    const cid = c["Collection ID"], everything = itemsOf(cid).sort(itemCmp), q = (cv.find[cid] || "").trim(), hit = finder(q), its = hit ? everything.filter(hit) : everything;
+    const f = cv.filter[cid] || "all", grid = (VIEW[cid] || "grid") === "grid", tick = !!cv.checkoff[cid] && edit;
+    const pass = i => f === "all" || (f === "have" ? status(i, cm) === "Have" : f === "want" ? status(i, cm) === "Want" : f === "uncollected" ? status(i, cm) !== "Have" :
+      (cm[i["Item ID"]] || []).some(x => x["For Trade"] === true));
+    const count = k => its.filter(i => k === "all" || (k === "have" ? status(i, cm) === "Have" : k === "want" ? status(i, cm) === "Want" : k === "uncollected" ? status(i, cm) !== "Have" : (cm[i["Item ID"]] || []).some(x => x["For Trade"] === true))).length;
+    const shown = its.filter(pass);
+    let html = '<div class="segmented" data-no-swipe>' + FILTERS.map(x => '<button type="button" class="' + (f === x[0] ? "on" : "") + '" data-col="filter" data-id="' + esc(cid) + '" data-v="' + x[0] + '">' + x[1] + " " + count(x[0]) + '</button>').join("") + '</div>';
     html += '<div class="col-bar"><span class="sub">' + esc((c["Group By"] && c["Group By"] !== "None" ? "Grouped by " + c["Group By"].toLowerCase() + " · " : "") + "sorted by number, then name") + '</span>' +
       (edit && grid ? '<button type="button" class="btn small' + (tick ? " primary" : "") + '" data-col="checkoff" data-id="' + esc(cid) + '">' + (tick ? "Done" : "Quick check-off") + '</button>' : "") +
       '<span class="col-views"><button type="button" aria-label="Grid view" class="' + (grid ? "on" : "") + '" data-col="view" data-id="' + esc(cid) + '" data-v="grid">' + IC.grid + '</button>' +
       '<button type="button" aria-label="List view" class="' + (grid ? "" : "on") + '" data-col="view" data-id="' + esc(cid) + '" data-v="list">' + IC.rows + '</button></span></div>';
     if (tick) html += '<div class="col-note">' + IC.check + '<span><b>Quick check-off is on.</b> Tap a picture to mark it Have, or tap again to take it off.</span></div>';
-    if (!shown.length) html += '<div class="card"><div class="empty">' + esc(its.length ? "Nothing here with this filter." : edit ? "No items yet. Add them one at a time, or let AI find the whole set." : "No items yet.") + '</div></div>';
+    if (!shown.length) html += '<div class="card"><div class="empty">' + esc(hit && !its.length ? "Nothing in this collection matches “" + q + "”." : hit ? "No matches for “" + q + "” with this filter. Try All." : its.length ? "Nothing here with this filter." : edit ? "No items yet. Add them one at a time, or let AI find the whole set." : "No items yet.") + '</div></div>';
     const groups = [];
     shown.forEach(i => { const g = groupOf(c, i); if (groups.indexOf(g) === -1) groups.push(g); });
     groups.sort((a, b) => (a.charAt(0) === "(") - (b.charAt(0) === "(") || natCmp(a, b));
@@ -270,9 +298,7 @@
       const body = grid ? '<div class="col-grid">' + list.map(i => tileHtml(i, cm, tick)).join("") + '</div>' : '<div class="card list">' + list.map(i => itemRow(i, cm)).join("") + '</div>';
       html += g ? section(g, body, '<span class="sort-sub">' + all.filter(i => status(i, cm) === "Have").length + " of " + all.length + '</span>') : body;
     });
-    if (c["Notes"]) html += section("Notes", '<div class="card"><div class="vh-notes">' + esc(c["Notes"]) + '</div></div>');
-    html += undoHtml();
-    return { title: c["Name"], back: true, html: html };
+    return html;
   }
   function undoHtml() {
     const u = cv.undo;
@@ -539,6 +565,13 @@
   document.addEventListener("input", e => {
     if (C.parseRoute().name !== "collectibles") return;
     if (e.target.matches && e.target.matches("[data-col-search]")) { cv.q = e.target.value; const box = $("#col-results"); if (box) box.innerHTML = searchHtml(); }
+    if (e.target.matches && e.target.matches("[data-col-find]")) {
+      const cid = e.target.dataset.colFind;
+      cv.find[cid] = e.target.value;
+      // Big sets (2,000 Pops) take a moment to draw, so wait for a pause in typing.
+      clearTimeout(cv.findTimer);
+      cv.findTimer = setTimeout(() => { const box = $("#col-list"), c = D() && colById(cid), inp = $("[data-col-find]"); if (box && c && inp && inp.dataset.colFind === cid) box.innerHTML = listHtml(c, copyMap(), canChange(cid)); }, 180);
+    }
     if (e.target.matches && e.target.matches("[data-col-aiq]") && cv.ai) cv.ai.q = e.target.value;
     if (e.target.matches && e.target.matches("[data-col-code]") && cv.scan) cv.scan.code = e.target.value;
   });
