@@ -72,8 +72,10 @@
   const catIcon = c => isCards(c) ? IC.card : /funko|pop/i.test(c["Category"]) ? IC.pop : /die-?cast|car/i.test(c["Category"]) ? IC.car : /loungefly|bag/i.test(c["Category"]) ? IC.bag : IC.box;
   // ------------------------------------------------------------------
   // Type › Sub-type › Team or franchise, and the home screen's filter
-  // A filter is a list of paths: ["Soccer"], ["Soccer", "NWSL"], ["Funko Pop", "Disney", "Marvel"];
-  // "" in a path is "No sub-type" / "No team or franchise". A collection shows when any path fits it.
+  // A filter is the list of ticked levels: ["Soccer"], ["Soccer", "NWSL"], ["Funko Pop", "Disney", "Marvel"];
+  // "" in a path is "No sub-type" / "No team or franchise". A ticked level with nothing ticked under it
+  // takes everything under it; with some parts ticked, only those parts. Ticking a part ticks the
+  // levels above it; unticking a level unticks everything under it.
   // The filter stays while you open a collection or item and come back; leaving Collectibles or
   // signing in again starts on All.
   // ------------------------------------------------------------------
@@ -88,7 +90,9 @@
   const pkey = p => p.join(SEP);
   const punkey = k => String(k).split(SEP);
   const isPrefix = (a, b) => a.length <= b.length && a.every((x, i) => x.toLowerCase() === String(b[i]).toLowerCase());
-  const fits = (sel, c) => !sel.length || sel.some(k => isPrefix(punkey(k), lvPath(c)));
+  const below = (k, j) => { const a = punkey(k), b = punkey(j); return b.length > a.length && isPrefix(a, b); };
+  const fEnds = sel => sel.filter(k => !sel.some(j => below(k, j)));
+  const fits = (sel, c) => !sel.length || fEnds(sel).some(k => isPrefix(punkey(k), lvPath(c)));
   const pathText = p => p.map((x, i) => x || LV_NONE[i]).join(" › ");
   // The tree of what this person can see: { name, path, n, kids: [] }. A level shows only when at
   // least one collection under it has a value there.
@@ -116,29 +120,45 @@
     return root;
   }
   const findNode = (root, p) => p.reduce((node, name) => node && node.kids.find(k => k.name.toLowerCase() === String(name).toLowerCase()), root);
-  // Ticking a level ticks everything under it; a level with all its parts ticked shows ticked too,
-  // and one with only some of them shows part-ticked. Tags show what was ticked.
-  const fHas = (sel, p) => sel.some(k => isPrefix(punkey(k), p));
-  function fChecked(root, sel, p) {
-    if (fHas(sel, p)) return true;
-    const node = findNode(root, p);
-    return !!node && node.kids.length > 0 && node.kids.every(k => fChecked(root, sel, k.path));
+  const fOn = (sel, p) => sel.indexOf(pkey(p)) !== -1;
+  const ups = p => p.slice(0, -1).map((x, i) => pkey(p.slice(0, i + 1)));
+  // Tick: the level and the ones above it. Untick: the level and everything under it.
+  function fToggle(sel, p) {
+    const k = pkey(p);
+    if (fOn(sel, p)) return sel.filter(j => j !== k && !below(k, j));
+    return sel.concat(ups(p).concat([k]).filter(j => sel.indexOf(j) === -1));
   }
-  const fPartial = (root, sel, p) => !fChecked(root, sel, p) && sel.some(k => { const q = punkey(k); return q.length > p.length && isPrefix(p, q); });
-  function fToggle(root, sel, p) {
-    let out = sel.slice();
-    if (fChecked(root, out, p)) {
-      const q = out.map(punkey).find(x => isPrefix(x, p));
-      if (!q) return out.filter(k => !isPrefix(p, punkey(k)));
-      out = out.filter(k => k !== pkey(q));
-      // Unticking one part of a ticked level: tick the other parts instead, down to it.
-      for (let d = q.length; d < p.length; d++) {
-        const node = findNode(root, p.slice(0, d));
-        (node ? node.kids : []).forEach(k => { if (k.name.toLowerCase() !== String(p[d]).toLowerCase()) out.push(pkey(k.path)); });
-      }
-      return out;
+  // "Select all" under a level: ticks every part (and the level); again unticks the parts.
+  function fAll(root, sel, p) {
+    const node = p.length ? findNode(root, p) : root;
+    if (!node) return sel;
+    const kids = node.kids.map(n => pkey(n.path));
+    if (kids.length && kids.every(k => sel.indexOf(k) !== -1)) return sel.filter(j => !kids.some(k => j === k || below(k, j)));
+    const add = (p.length ? ups(p).concat([pkey(p)]) : []).concat(kids);
+    return sel.concat(add.filter((j, i) => sel.indexOf(j) === -1 && add.indexOf(j) === i));
+  }
+  const fAllOn = (root, sel, p) => { const node = p.length ? findNode(root, p) : root; return !!node && node.kids.length > 0 && node.kids.every(n => fOn(sel, n.path)); };
+  // Tags: what's being shown. A level whose parts are all ticked (two or more, nothing narrower) shows as one tag.
+  function fTags(root, sel) {
+    const walk = node => {
+      const on = node.kids.filter(n => fOn(sel, n.path));
+      if (!on.length) return node.path.length ? [pkey(node.path)] : [];
+      const sub = on.map(walk), whole = node.kids.length > 1 && on.length === node.kids.length && sub.every((t, i) => t.length === 1 && t[0] === pkey(on[i].path));
+      return whole && node.path.length ? [pkey(node.path)] : [].concat.apply([], sub);
+    };
+    return walk(root);
+  }
+  // Removing a tag: that level and what's under it, and any level above left with nothing ticked
+  // (so it doesn't turn into "everything").
+  function fUntag(sel, k) {
+    let out = sel.filter(j => j !== k && !below(k, j));
+    const p = punkey(k);
+    for (let d = p.length - 1; d >= 1; d--) {
+      const up = pkey(p.slice(0, d));
+      if (out.some(j => below(up, j))) break;
+      out = out.filter(j => j !== up);
     }
-    return out.filter(k => !isPrefix(p, punkey(k))).concat([pkey(p)]);
+    return out;
   }
   // Only filters for what's still there (a collection renamed or deleted since).
   const liveSel = root => cv.fsel.filter(k => !!findNode(root, punkey(k)));
@@ -316,7 +336,7 @@
   function viewHome() {
     const cm = copyMap(), everything = rows("collections").slice().sort((a, b) => natCmp(a["Name"], b["Name"]));
     const root = filterTree(everything), sel = cv.fsel = liveSel(root);
-    const cols = everything.filter(c => fits(sel, c));
+    const cols = everything.filter(c => fits(sel, c)), tags = fTags(root, sel);
     const own = cols.filter(mine), others = cols.filter(c => !mine(c));
     // Shared with me = what I'd see without being an admin; the rest only admins see.
     const sharedToMe = c => c["Visibility"] === "Everyone" || (c["Editing"] === "Me and chosen people" && String(c["Editors"] || "").indexOf(me()) !== -1) ||
@@ -325,8 +345,8 @@
     let html = '<div class="col-searchrow"><label class="col-search"><span class="sr-only">Search collections and items</span>' + IC.search +
       '<input type="search" data-col-search placeholder="' + (sel.length ? "Search filtered" : "Search collections and items") + '" value="' + esc(cv.q) + '" autocomplete="off"></label>' +
       (root.kids.length ? '<button type="button" class="btn col-fbtn' + (sel.length ? " on" : "") + '" data-col="filter" aria-haspopup="dialog">' + IC.funnel + 'Filter' +
-        (sel.length ? '<span class="col-fcount" aria-label="' + plural(sel.length, "filter") + ' on">' + sel.length + '</span>' : "") + '</button>' : "") + '</div>';
-    if (sel.length) html += '<div class="col-ftags">' + sel.map(k => '<button type="button" class="col-ftag" data-col="unfilter" data-k="' + esc(k) + '" aria-label="Remove filter ' + esc(pathText(punkey(k))) + '">' +
+        (tags.length ? '<span class="col-fcount" aria-label="' + plural(tags.length, "filter") + ' on">' + tags.length + '</span>' : "") + '</button>' : "") + '</div>';
+    if (sel.length) html += '<div class="col-ftags">' + tags.map(k => '<button type="button" class="col-ftag" data-col="unfilter" data-k="' + esc(k) + '" aria-label="Remove filter ' + esc(pathText(punkey(k))) + '">' +
         esc(pathText(punkey(k))) + IC.x + '</button>').join("") + '<button type="button" class="link-btn" data-col="unfilter-all">Clear all</button></div>' +
       '<p class="hint col-fshow">Showing ' + cols.length + ' of ' + plural(everything.length, "collection") + '</p>';
     html += '<div id="col-results">' + searchHtml() + '</div>';
@@ -353,7 +373,7 @@
     const everything = rows("collections"), root = filterTree(everything);
     let draft = liveSel(root).slice(), q = "";
     const open = {};
-    draft.forEach(k => { const p = punkey(k); for (let d = 1; d < p.length; d++) open[pkey(p.slice(0, d))] = true; });
+    draft.forEach(k => { open[k] = true; });   // ticked levels open, showing their parts
     const shown = () => everything.filter(c => fits(draft, c)).length;
     const hit = n => (n.name || LV_NONE[n.path.length - 1]).toLowerCase().indexOf(q) !== -1;
     const match = n => !q || hit(n) || n.kids.some(match);
@@ -363,33 +383,48 @@
       const inHit = under || (!!q && hit(n));
       const k = pkey(n.path), isOpen = !!q || !!open[k], kids = n.kids.length;
       const name = n.name || LV_NONE[n.path.length - 1], id = "colf_" + Math.abs(hash(k));
-      return '<div class="col-frow" style="--lv:' + depth + '"><input type="checkbox" id="' + id + '" data-fpath="' + esc(k) + '"' + (fChecked(root, draft, n.path) ? " checked" : "") +
-          (fPartial(root, draft, n.path) ? ' data-part="1"' : "") + '><label for="' + id + '"><span class="col-fname">' + esc(name) + '</span><span class="col-fn">' + n.n + '</span></label>' +
+      return '<div class="col-frow" style="--lv:' + depth + '"><input type="checkbox" id="' + id + '" data-fpath="' + esc(k) + '"' + (fOn(draft, n.path) ? " checked" : "") +
+          '><label for="' + id + '"><span class="col-fname">' + esc(name) + '</span><span class="col-fn">' + n.n + '</span></label>' +
           (kids ? '<button type="button" class="icon-btn col-fopen" data-fopen="' + esc(k) + '" aria-expanded="' + isOpen + '" aria-label="' + (isOpen ? "Close " : "Open ") + esc(name) + '">' + (isOpen ? IC.down : IC.right) + '</button>' : '<span class="col-fopen"></span>') +
-        '</div>' + (kids && isOpen ? n.kids.map(x => rowHtml(x, depth + 1, inHit)).join("") : "");
+        '</div>' + (kids && isOpen ? allRow(n.path, depth + 1) + n.kids.map(x => rowHtml(x, depth + 1, inHit)).join("") : "");
     };
-    const body = () => (root.kids.map(n => rowHtml(n, 0, false)).join("") || '<div class="empty">Nothing matches “' + esc(q) + '”.</div>');
+    // "Select all" at the top of each opened level (and for all types) when it has two or more parts.
+    const allRow = (p, depth) => {
+      const node = p.length ? findNode(root, p) : root;
+      if (q || !node || node.kids.length < 2) return "";
+      const k = pkey(p), id = "colfa_" + Math.abs(hash("all" + k));
+      return '<div class="col-frow col-fall" style="--lv:' + depth + '"><input type="checkbox" id="' + id + '" data-fall="' + esc(k) + '"' + (fAllOn(root, draft, p) ? " checked" : "") + '>' +
+        '<label for="' + id + '"><span class="col-fname">Select all' + (p.length ? "" : " types") + '</span></label><span class="col-fopen"></span></div>';
+    };
+    const body = () => ((q ? "" : allRow([], 0)) + root.kids.map(n => rowHtml(n, 0, false)).join("") || '<div class="empty">Nothing matches “' + esc(q) + '”.</div>');
     C.openSheet({
       title: "Filter collections", submitLabel: "Show", cancelLabel: "Cancel",
       body: '<label class="col-search"><span class="sr-only">Find a type, sub-type or team</span>' + IC.search + '<input type="search" data-ffind placeholder="Find a type, sub-type or team" autocomplete="off"></label>' +
         '<div class="col-ftree" role="group" aria-label="Types">' + body() + '</div>' +
-        '<p class="hint">Ticking a level includes everything under it. Tick several to see them together. Numbers count only collections you can see.</p>' +
+        '<p class="hint">A ticked level shows everything under it until you tick parts of it. Tick several to see them together. Numbers count only collections you can see.</p>' +
         '<button type="button" class="link-btn" data-fclear>Clear filters</button>',
       onReady: form => {
         const tree = $(".col-ftree", form), go = $('button[type="submit"]', form);
         const paint = () => {
           tree.innerHTML = body();
-          $$("[data-part]", tree).forEach(b => { b.indeterminate = true; });
           const n = shown();
           go.textContent = draft.length ? "Show " + plural(n, "collection") : "Show all " + plural(everything.length, "collection");
         };
         paint();
         form.addEventListener("change", e => {
-          const b = e.target.closest("[data-fpath]");
-          if (!b) return;
-          const k = b.dataset.fpath;
-          draft = fToggle(root, draft, punkey(k));
-          if (b.checked) open[k] = true;
+          const b = e.target.closest("[data-fpath]"), a = e.target.closest("[data-fall]");
+          if (!b && !a) return;
+          if (a) {
+            const k = a.dataset.fall;
+            draft = fAll(root, draft, k ? punkey(k) : []);
+            paint();
+            const again = $('[data-fall="' + CSS.escape(k) + '"]', tree); if (again) again.focus();
+            return;
+          }
+          const k = b.dataset.fpath, p = punkey(k);
+          draft = fToggle(draft, p);
+          // Ticking a level opens it (and the levels above), with its parts left unticked.
+          if (b.checked) ups(p).concat([k]).forEach(x => { open[x] = true; });
           paint();
           const again = $('[data-fpath="' + CSS.escape(k) + '"]', tree); if (again) again.focus();
         });
@@ -807,7 +842,7 @@
         case "retry": cv.error = ""; C.render(); break;
         case "new-col": e.preventDefault(); M.recordForm(ctx, "collections", ""); break;
         case "filter": openFilter(); break;
-        case "unfilter": cv.fsel = cv.fsel.filter(k => k !== d.k); C.render(); break;
+        case "unfilter": cv.fsel = fUntag(cv.fsel, d.k); C.render(); break;
         case "unfilter-all": cv.fsel = []; C.render(); break;
         case "add-item": M.recordForm(ctx, "items", "", { prefill: { "Collection ID": d.id }, hide: ["Collection ID"] }); break;
         // A second (or later) copy starts out as an extra to trade (untick to keep it).
