@@ -11,7 +11,7 @@
   const { esc, $, $$, toast, ICONS, svg, section, plural } = C;
 
   const cv = { data: null, loading: false, error: "", filter: {}, find: {}, findTimer: 0, checkoff: {}, undo: null, undoTimer: 0, q: "",
-    ai: null, scan: null, listCol: "", wantOnly: false };
+    ai: null, scan: null, listCol: "", wantOnly: false, fsel: [] };
   let VIEW = {};
   try { VIEW = JSON.parse(localStorage.getItem("hh_col_view") || "{}") || {}; } catch (e) { VIEW = {}; }
   const IC = {
@@ -29,7 +29,11 @@
     tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>'),
     grid: svg('<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>'),
     rows: svg('<path d="M4 6h16M4 12h16M4 18h16"/>'),
-    search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>')
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
+    funnel: svg('<path d="M4 5h16l-6 7v6l-4 2v-8z"/>'),
+    x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    down: svg('<path d="M6 9l6 6 6-6"/>'),
+    right: svg('<path d="M9 6l6 6-6 6"/>')
   };
 
   const D = () => cv.data;
@@ -52,7 +56,8 @@
   // ------------------------------------------------------------------
   const colById = id => rows("collections").find(c => c["Collection ID"] === id) || null;
   const itemById = id => rows("items").find(i => i["Item ID"] === id) || null;
-  const isCards = c => /card/i.test(String((c && c["Category"]) || ""));
+  // Card features: the collection's "Trading cards" box (older ones had "card" in their type).
+  const isCards = c => !!c && (c["Trading Cards"] === true || /card/i.test(String(c["Category"] || "")));
   const mine = c => c["Owner"] === me();
   const canChange = cid => (D().canChange || []).indexOf(cid) !== -1;
   const priced = cid => (D().noPrices || []).indexOf(cid) === -1;
@@ -64,7 +69,81 @@
   const itemsOf = cid => rows("items").filter(i => i["Collection ID"] === cid);
   const label = i => [i["Name"], i["Variant"]].filter(Boolean).join(" · ");
   const status = (i, cm) => (cm[i["Item ID"]] || []).length ? "Have" : i["Want"] === true ? "Want" : "Uncollected";
-  const catIcon = c => /card/i.test(c["Category"]) ? IC.card : /funko|pop/i.test(c["Category"]) ? IC.pop : /die-?cast|car/i.test(c["Category"]) ? IC.car : /loungefly|bag/i.test(c["Category"]) ? IC.bag : IC.box;
+  const catIcon = c => isCards(c) ? IC.card : /funko|pop/i.test(c["Category"]) ? IC.pop : /die-?cast|car/i.test(c["Category"]) ? IC.car : /loungefly|bag/i.test(c["Category"]) ? IC.bag : IC.box;
+  // ------------------------------------------------------------------
+  // Type › Sub-type › Team or franchise, and the home screen's filter
+  // A filter is a list of paths: ["Soccer"], ["Soccer", "NWSL"], ["Funko Pop", "Disney", "Marvel"];
+  // "" in a path is "No sub-type" / "No team or franchise". A collection shows when any path fits it.
+  // The filter stays while you open a collection or item and come back; leaving Collectibles or
+  // signing in again starts on All.
+  // ------------------------------------------------------------------
+  const LV = ["Category", "Sub Type", "Theme"];
+  // Each level's list, and the list its choices belong to (a list value's Parent).
+  const LV_LIST = { "Category": "Category", "Sub Type": "Sub-type", "Theme": "Team or franchise" };
+  const LIST_UP = { "Sub-type": "Category", "Team or franchise": "Sub-type" };
+  const LV_NONE = ["No type", "No sub-type", "No team or franchise"];
+  const lvPath = c => LV.map(n => String(c[n] || "").trim());
+  const levelText = c => lvPath(c).filter(Boolean).join(" · ");
+  const SEP = "\u0001";
+  const pkey = p => p.join(SEP);
+  const punkey = k => String(k).split(SEP);
+  const isPrefix = (a, b) => a.length <= b.length && a.every((x, i) => x.toLowerCase() === String(b[i]).toLowerCase());
+  const fits = (sel, c) => !sel.length || sel.some(k => isPrefix(punkey(k), lvPath(c)));
+  const pathText = p => p.map((x, i) => x || LV_NONE[i]).join(" › ");
+  // The tree of what this person can see: { name, path, n, kids: [] }. A level shows only when at
+  // least one collection under it has a value there.
+  function filterTree(cols) {
+    const root = { path: [], n: 0, kids: [] };
+    const kid = (node, name) => {
+      let k = node.kids.find(x => x.name.toLowerCase() === name.toLowerCase());
+      if (!k) { k = { name: name, path: node.path.concat([name]), n: 0, kids: [] }; node.kids.push(k); }
+      return k;
+    };
+    cols.forEach(c => {
+      const p = lvPath(c);
+      root.n++;
+      const t = kid(root, p[0]), st = kid(t, p[1]);
+      t.n++; st.n++;
+      if (p[1]) kid(st, p[2]).n++;
+    });
+    // A level where nothing has a value isn't shown; "No …" rows sort last.
+    const tidy = node => {
+      if (node.kids.length && node.kids.every(k => k.name === "")) node.kids = [];
+      node.kids.forEach(tidy);
+      node.kids.sort((a, b) => (!a.name - !b.name) || M.dropCmp(a.name, b.name));
+    };
+    tidy(root);
+    return root;
+  }
+  const findNode = (root, p) => p.reduce((node, name) => node && node.kids.find(k => k.name.toLowerCase() === String(name).toLowerCase()), root);
+  // Ticking a level ticks everything under it; a level with all its parts ticked shows ticked too,
+  // and one with only some of them shows part-ticked. Tags show what was ticked.
+  const fHas = (sel, p) => sel.some(k => isPrefix(punkey(k), p));
+  function fChecked(root, sel, p) {
+    if (fHas(sel, p)) return true;
+    const node = findNode(root, p);
+    return !!node && node.kids.length > 0 && node.kids.every(k => fChecked(root, sel, k.path));
+  }
+  const fPartial = (root, sel, p) => !fChecked(root, sel, p) && sel.some(k => { const q = punkey(k); return q.length > p.length && isPrefix(p, q); });
+  function fToggle(root, sel, p) {
+    let out = sel.slice();
+    if (fChecked(root, out, p)) {
+      const q = out.map(punkey).find(x => isPrefix(x, p));
+      if (!q) return out.filter(k => !isPrefix(p, punkey(k)));
+      out = out.filter(k => k !== pkey(q));
+      // Unticking one part of a ticked level: tick the other parts instead, down to it.
+      for (let d = q.length; d < p.length; d++) {
+        const node = findNode(root, p.slice(0, d));
+        (node ? node.kids : []).forEach(k => { if (k.name.toLowerCase() !== String(p[d]).toLowerCase()) out.push(pkey(k.path)); });
+      }
+      return out;
+    }
+    return out.filter(k => !isPrefix(p, punkey(k))).concat([pkey(p)]);
+  }
+  // Only filters for what's still there (a collection renamed or deleted since).
+  const liveSel = root => cv.fsel.filter(k => !!findNode(root, punkey(k)));
+  window.addEventListener("hashchange", () => { if (!/^#\/collectibles(\/|$)/.test(location.hash)) cv.fsel = []; });
+
   const natCmp = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
   const itemCmp = (a, b) => (!!b["Number"] - !!a["Number"]) || natCmp(a["Number"], b["Number"]) || natCmp(a["Name"], b["Name"]) || natCmp(a["Variant"], b["Variant"]);
   function groupOf(c, i) {
@@ -121,6 +200,7 @@
     xrefChoices: () => (D().rooms || []).map(r => ({ value: r, label: r })),
     formOpts: t => t === "items" ? { hide: ["Collection ID"] } : t === "copies" ? { hide: ["Item ID"] } : {},
     hideField: (t, name, values, row) => {
+      if (t === "lists") return name === "Parent" && !LIST_UP[(row || values || {})["List"]];
       if (t === "collections") return !!row && !mine(row) && !D().admin && SHARE.indexOf(name) !== -1;
       const c = colOfForm(t, values, row), cards = isCards(c);
       if (t === "items") return (!cards && (name === "Team" || name === "Position")) || (cards && (name === "UPC" || name === "Box Code"));
@@ -129,7 +209,9 @@
       return false;
     },
     onFormReady: (t, form, row) => {
+      if (t === "lists") return listParentPicker(form, row);
       if (t !== "collections") return;
+      levelPickers(form);
       // Your own name isn't a choice (you always see and change your own collection).
       const owner = row ? row["Owner"] : me();
       $$('[data-users-for][value="' + owner + '"]', form).forEach(b => b.closest("label").remove());
@@ -164,6 +246,62 @@
     afterCreate: (t, id) => { if (t === "collections") location.hash = "#/collectibles/c/" + enc(id); }
   };
 
+  // Collection form: Sub-type lists only the chosen type's sub-types, and Team or franchise only the
+  // chosen sub-type's. "+ Add new…" saves the new one under the level above.
+  function levelPickers(form) {
+    const sel = n => $('select[name="' + n + '"]', form);
+    const NEWV = "__new__";
+    const fill = (name, parent) => {
+      const s = sel(name);
+      if (!s) return;
+      const list = LV_LIST[name], cur = s.value;
+      const vals = M.dropSort(rows("lists").filter(r => r["List"] === list && r["Active"] !== false &&
+        (!r["Parent"] || (parent && String(r["Parent"]).toLowerCase() === parent.toLowerCase()))).map(r => r["Value"]));
+      const keep = cur && vals.indexOf(cur) === -1 && s.dataset.start === cur && s.dataset.startUp === parent;
+      const opts = (keep ? [cur] : []).concat(parent ? vals : []);
+      const nw = [...s.options].find(o => o.value === NEWV);
+      [...s.options].forEach(o => { if (o !== nw) o.remove(); });
+      const add = (v, l) => s.insertBefore(new Option(l, v), nw || null);
+      add("", parent ? "" : (name === "Sub Type" ? "Pick a type first" : "Pick a sub-type first"));
+      opts.forEach(v => add(v, v));
+      if (nw) nw.hidden = !parent;
+      s.value = opts.indexOf(cur) !== -1 ? cur : "";
+      s.dataset.prev = s.value;
+      s.dataset.addParent = parent;
+      const f = s.closest(".field");
+      if (f) f.classList.toggle("col-wait", !parent);
+    };
+    const sync = changed => {
+      const a = sel("Category"), b = sel("Sub Type");
+      if (changed !== "Sub Type") fill("Sub Type", a ? a.value : "");
+      fill("Theme", b ? b.value : "");
+    };
+    // A saved value that isn't on the list any more stays while the level above is unchanged.
+    const sub = sel("Sub Type"), th = sel("Theme");
+    if (sub) { sub.dataset.start = sub.value; sub.dataset.startUp = (sel("Category") || {}).value || ""; }
+    if (th) { th.dataset.start = th.value; th.dataset.startUp = sub ? sub.value : ""; }
+    form.addEventListener("change", e => {
+      const n = e.target && e.target.name;
+      if (n === "Category" || n === "Sub Type") sync(n);
+    });
+    sync("");
+  }
+  // A sub-type's or team's "Belongs to": a dropdown of the level above.
+  function listParentPicker(form, row) {
+    const listBox = $('[name="List"]', form), inp = $('input[name="Parent"]', form);
+    const list = (row && row["List"]) || (listBox && listBox.value) || "";
+    const up = LIST_UP[list];
+    if (!inp || !up) return;
+    const vals = M.dropSort(rows("lists").filter(r => r["List"] === up && r["Active"] !== false).map(r => r["Value"]));
+    const s = document.createElement("select");
+    s.name = "Parent"; s.id = inp.id;
+    s.innerHTML = '<option value="">Any ' + (up === "Category" ? "type" : "sub-type") + '</option>' +
+      vals.concat(inp.value && vals.indexOf(inp.value) === -1 ? [inp.value] : []).map(v => '<option value="' + esc(v) + '"' + (v === inp.value ? " selected" : "") + '>' + esc(v) + '</option>').join("");
+    inp.replaceWith(s);
+    const lab = s.id && $('label[for="' + s.id + '"]', form);
+    if (lab) lab.textContent = up === "Category" ? "Type it belongs to" : "Sub-type it belongs to";
+  }
+
   // ------------------------------------------------------------------
   // Home
   // ------------------------------------------------------------------
@@ -176,38 +314,106 @@
       '<div class="sub">' + esc(s.have + " of " + s.total + " · " + s.pct + "%" + (s.want ? " · " + s.want + " wanted" : "") + (s.extras ? " · " + s.extras + " to trade" : "")) + '</div></div></a>';
   }
   function viewHome() {
-    const cm = copyMap(), cols = rows("collections").slice().sort((a, b) => natCmp(a["Name"], b["Name"]));
+    const cm = copyMap(), everything = rows("collections").slice().sort((a, b) => natCmp(a["Name"], b["Name"]));
+    const root = filterTree(everything), sel = cv.fsel = liveSel(root);
+    const cols = everything.filter(c => fits(sel, c));
     const own = cols.filter(mine), others = cols.filter(c => !mine(c));
     // Shared with me = what I'd see without being an admin; the rest only admins see.
     const sharedToMe = c => c["Visibility"] === "Everyone" || (c["Editing"] === "Me and chosen people" && String(c["Editors"] || "").indexOf(me()) !== -1) ||
       (c["Visibility"] === "Chosen people" && String(c["Visible To"] || "").indexOf(me()) !== -1);
     const shared = others.filter(c => !D().admin || sharedToMe(c)), adminOnly = D().admin ? others.filter(c => !sharedToMe(c)) : [];
-    let html = '<label class="col-search"><span class="sr-only">Search collections and items</span>' + IC.search +
-      '<input type="search" data-col-search placeholder="Search collections and items" value="' + esc(cv.q) + '" autocomplete="off"></label><div id="col-results">' + searchHtml() + '</div>';
+    let html = '<div class="col-searchrow"><label class="col-search"><span class="sr-only">Search collections and items</span>' + IC.search +
+      '<input type="search" data-col-search placeholder="' + (sel.length ? "Search filtered" : "Search collections and items") + '" value="' + esc(cv.q) + '" autocomplete="off"></label>' +
+      (root.kids.length ? '<button type="button" class="btn col-fbtn' + (sel.length ? " on" : "") + '" data-col="filter" aria-haspopup="dialog">' + IC.funnel + 'Filter' +
+        (sel.length ? '<span class="col-fcount" aria-label="' + plural(sel.length, "filter") + ' on">' + sel.length + '</span>' : "") + '</button>' : "") + '</div>';
+    if (sel.length) html += '<div class="col-ftags">' + sel.map(k => '<button type="button" class="col-ftag" data-col="unfilter" data-k="' + esc(k) + '" aria-label="Remove filter ' + esc(pathText(punkey(k))) + '">' +
+        esc(pathText(punkey(k))) + IC.x + '</button>').join("") + '<button type="button" class="link-btn" data-col="unfilter-all">Clear all</button></div>' +
+      '<p class="hint col-fshow">Showing ' + cols.length + ' of ' + plural(everything.length, "collection") + '</p>';
+    html += '<div id="col-results">' + searchHtml() + '</div>';
     html += '<div class="actions col-top">' + (M.can(ctx, "collectibles", "add") ? '<button class="btn primary" data-col="new-col">' + ICONS.plus + 'New collection</button>' : "") +
       '<a class="btn" href="#/collectibles/scan">' + IC.scan + 'Scan barcode</a></div>';
-    html += section("My collections", own.length ? '<div class="card list">' + own.map(c => colCard(c, cm, [c["Category"], visText(c)].join(" · "))).join("") + '</div>' :
+    if (sel.length && !cols.length) html += '<div class="card"><div class="empty">No collections match these filters.</div></div>';
+    else if (own.length || !sel.length) html += section("My collections", own.length ? '<div class="card list">' + own.map(c => colCard(c, cm, [levelText(c), visText(c)].filter(Boolean).join(" · "))).join("") + '</div>' :
       '<div class="card"><div class="empty">No collections yet. Tap New collection to start one.</div></div>');
-    if (shared.length) html += section("Shared with me", '<div class="card list">' + shared.map(c => colCard(c, cm, [c["Category"], first(who(c["Owner"])) + "’s"].join(" · "))).join("") + '</div>');
-    if (adminOnly.length) html += section("Everyone’s collections", '<div class="card list">' + adminOnly.map(c => colCard(c, cm, [c["Category"], first(who(c["Owner"])) + "’s", c["Visibility"] === "Only me" ? "private" : "shared with chosen people"].join(" · "))).join("") + '</div>', pill("Admin", "edit"));
+    if (shared.length) html += section("Shared with me", '<div class="card list">' + shared.map(c => colCard(c, cm, [levelText(c), first(who(c["Owner"])) + "’s"].filter(Boolean).join(" · "))).join("") + '</div>');
+    if (adminOnly.length) html += section("Everyone’s collections", '<div class="card list">' + adminOnly.map(c => colCard(c, cm, [levelText(c), first(who(c["Owner"])) + "’s", c["Visibility"] === "Only me" ? "private" : "shared with chosen people"].filter(Boolean).join(" · "))).join("") + '</div>', pill("Admin", "edit"));
     const trade = rows("copies").filter(c => c["For Trade"] === true).length, insured = rows("copies").filter(c => c["Insure"] === true).length;
     const link = (href, icon, title, sub) => '<a class="list-item" href="' + href + '"><span class="thumb">' + icon + '</span><div class="body"><div class="title">' + esc(title) + '</div>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : "") + '</div><span class="thumb">' + ICONS.next + '</span></a>';
     const links = [link("#/collectibles/uncollected", IC.list, "Uncollected List Items", "Share, print or send to Shopping"),
       link("#/collectibles/trade", IC.trade, "Duplicates to trade", trade ? plural(trade, "copy", "copies") : "None marked"),
       insured ? link("#/collectibles/insured", IC.shield, "Insured items", plural(insured, "copy", "copies")) : "",
-      M.tableCan(ctx, "lists", "add", null, { "List": "Category" }) ? link("#/collectibles/lists", IC.tag, "Dropdown lists", "Categories, conditions, graders") : ""].join("");
+      M.tableCan(ctx, "lists", "add", null, { "List": "Category" }) ? link("#/collectibles/lists", IC.tag, "Dropdown lists", "Types, sub-types, teams, conditions, graders") : ""].join("");
     html += section("Lists", '<div class="card list">' + links + '</div>');
     if (C.isAdmin()) html += '<p class="hint"><a href="#/collectibles/deleted">Deleted items</a></p>';
     return { title: "Collectibles", back: true, html: html };
   }
+  // The Filter panel: every type this person can see, opened out to its sub-types and teams or
+  // franchises, with how many collections each has. Nothing changes until "Show …".
+  function openFilter() {
+    const everything = rows("collections"), root = filterTree(everything);
+    let draft = liveSel(root).slice(), q = "";
+    const open = {};
+    draft.forEach(k => { const p = punkey(k); for (let d = 1; d < p.length; d++) open[pkey(p.slice(0, d))] = true; });
+    const shown = () => everything.filter(c => fits(draft, c)).length;
+    const hit = n => (n.name || LV_NONE[n.path.length - 1]).toLowerCase().indexOf(q) !== -1;
+    const match = n => !q || hit(n) || n.kids.some(match);
+    // Searching: rows that match, the levels above them, and everything under them.
+    const rowHtml = (n, depth, under) => {
+      if (!under && !match(n)) return "";
+      const inHit = under || (!!q && hit(n));
+      const k = pkey(n.path), isOpen = !!q || !!open[k], kids = n.kids.length;
+      const name = n.name || LV_NONE[n.path.length - 1], id = "colf_" + Math.abs(hash(k));
+      return '<div class="col-frow" style="--lv:' + depth + '"><input type="checkbox" id="' + id + '" data-fpath="' + esc(k) + '"' + (fChecked(root, draft, n.path) ? " checked" : "") +
+          (fPartial(root, draft, n.path) ? ' data-part="1"' : "") + '><label for="' + id + '"><span class="col-fname">' + esc(name) + '</span><span class="col-fn">' + n.n + '</span></label>' +
+          (kids ? '<button type="button" class="icon-btn col-fopen" data-fopen="' + esc(k) + '" aria-expanded="' + isOpen + '" aria-label="' + (isOpen ? "Close " : "Open ") + esc(name) + '">' + (isOpen ? IC.down : IC.right) + '</button>' : '<span class="col-fopen"></span>') +
+        '</div>' + (kids && isOpen ? n.kids.map(x => rowHtml(x, depth + 1, inHit)).join("") : "");
+    };
+    const body = () => (root.kids.map(n => rowHtml(n, 0, false)).join("") || '<div class="empty">Nothing matches “' + esc(q) + '”.</div>');
+    C.openSheet({
+      title: "Filter collections", submitLabel: "Show", cancelLabel: "Cancel",
+      body: '<label class="col-search"><span class="sr-only">Find a type, sub-type or team</span>' + IC.search + '<input type="search" data-ffind placeholder="Find a type, sub-type or team" autocomplete="off"></label>' +
+        '<div class="col-ftree" role="group" aria-label="Types">' + body() + '</div>' +
+        '<p class="hint">Ticking a level includes everything under it. Tick several to see them together. Numbers count only collections you can see.</p>' +
+        '<button type="button" class="link-btn" data-fclear>Clear filters</button>',
+      onReady: form => {
+        const tree = $(".col-ftree", form), go = $('button[type="submit"]', form);
+        const paint = () => {
+          tree.innerHTML = body();
+          $$("[data-part]", tree).forEach(b => { b.indeterminate = true; });
+          const n = shown();
+          go.textContent = draft.length ? "Show " + plural(n, "collection") : "Show all " + plural(everything.length, "collection");
+        };
+        paint();
+        form.addEventListener("change", e => {
+          const b = e.target.closest("[data-fpath]");
+          if (!b) return;
+          const k = b.dataset.fpath;
+          draft = fToggle(root, draft, punkey(k));
+          if (b.checked) open[k] = true;
+          paint();
+          const again = $('[data-fpath="' + CSS.escape(k) + '"]', tree); if (again) again.focus();
+        });
+        form.addEventListener("click", e => {
+          const o = e.target.closest("[data-fopen]");
+          if (o) { const k = o.dataset.fopen; open[k] = !open[k]; paint(); const again = $('[data-fopen="' + CSS.escape(k) + '"]', tree); if (again) again.focus(); return; }
+          if (e.target.closest("[data-fclear]")) { draft = []; paint(); }
+        });
+        form.addEventListener("input", e => { if (e.target.matches("[data-ffind]")) { q = e.target.value.trim().toLowerCase(); paint(); } });
+        form.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("[data-ffind]")) e.preventDefault(); });
+      },
+      onSubmit: () => { cv.fsel = draft; C.render(); return true; }
+    });
+  }
+  function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
   function searchHtml() {
     const q = cv.q.trim().toLowerCase();
     if (q.length < 2) return "";
     const d = digits(q);
-    const cm = copyMap();
-    const hits = rows("items").filter(i => [i["Name"], i["Variant"], i["Number"], i["Series"], i["Team"]].join(" ").toLowerCase().indexOf(q) !== -1 ||
+    const cm = copyMap(), ok = {};
+    rows("collections").forEach(c => { if (fits(cv.fsel, c)) ok[c["Collection ID"]] = true; });
+    const hits = rows("items").filter(i => ok[i["Collection ID"]]).filter(i => [i["Name"], i["Variant"], i["Number"], i["Series"], i["Team"]].join(" ").toLowerCase().indexOf(q) !== -1 ||
       (d.length >= 6 && digits(i["UPC"]).indexOf(d) !== -1)).sort(itemCmp).slice(0, 30);
-    const cols = rows("collections").filter(c => c["Name"].toLowerCase().indexOf(q) !== -1);
+    const cols = rows("collections").filter(c => ok[c["Collection ID"]] && [c["Name"], levelText(c)].join(" ").toLowerCase().indexOf(q) !== -1);
     if (!hits.length && !cols.length) return '<div class="card"><div class="empty">Nothing matches “' + esc(cv.q) + '”.</div></div>';
     return '<div class="card list">' + cols.map(c => '<a class="list-item" href="#/collectibles/c/' + enc(c["Collection ID"]) + '"><span class="thumb">' + catIcon(c) + '</span><div class="body"><div class="title">' + esc(c["Name"]) + '</div><div class="sub">Collection</div></div></a>').join("") +
       hits.map(i => itemRow(i, cm, true)).join("") + '</div>';
@@ -260,7 +466,7 @@
     const cm = copyMap(), s = stats(cid, cm), edit = canChange(cid);
     let html = '<div class="card col-sum"><div class="col-sum-top"><span class="col-big">' + s.have + ' <span>of ' + s.total + '</span></span><span class="col-pct">' + s.pct + '%</span></div>' +
       '<div class="fin-bar"><span style="width:' + s.pct + '%"></span></div><div class="sub">' +
-      esc([c["Category"], c["Maker"], c["Year"], mine(c) ? visText(c) : first(who(c["Owner"])) + "’s", priced(cid) && s.value ? "value " + M.money(s.value) : "", s.signed ? s.signed + " signed" : ""].filter(Boolean).join(" · ")) + '</div>' +
+      esc([levelText(c), c["Maker"], c["Year"], mine(c) ? visText(c) : first(who(c["Owner"])) + "’s", priced(cid) && s.value ? "value " + M.money(s.value) : "", s.signed ? s.signed + " signed" : ""].filter(Boolean).join(" · ")) + '</div>' +
       (!edit ? '<div class="sub">You can view this collection.</div>' : "") + '</div>';
     if (edit) {
       html += '<div class="actions col-top"><button class="btn primary" data-col="add-item" data-id="' + esc(cid) + '">' + ICONS.plus + 'Add item</button>' +
@@ -342,7 +548,7 @@
     if (!c || !canChange(cid)) return gone("Find items with AI", "Only the owner of this collection can add to it.");
     if (!D().ai.ready) return gone("Find items with AI", "AI lookup isn’t set up yet (it needs the Gemini key in the script’s settings).");
     const a = cv.ai && cv.ai.cid === cid ? cv.ai : (cv.ai = { cid: cid, q: c["AI Request"] || "", res: null, picked: {}, busy: false });
-    let html = '<p class="sub">Adding to <b>' + esc(c["Name"]) + '</b> · ' + esc(c["Category"]) + '</p>' +
+    let html = '<p class="sub">Adding to <b>' + esc(c["Name"]) + '</b> · ' + esc(levelText(c)) + '</p>' +
       '<div class="col-aiq"><label class="sr-only" for="col_aiq">What to look for</label><input id="col_aiq" data-col-aiq value="' + esc(a.q) + '" placeholder="Lilo &amp; Stitch Funko Pops" maxlength="200">' +
       '<button class="btn primary" data-col="ai-search"' + (a.busy ? " disabled" : "") + '>' + (a.busy ? "Searching…" : "Search") + '</button></div>' +
       '<p class="hint">' + esc(D().ai.left + " AI searches left today (shared with Drinks Tried)") + '</p>';
@@ -468,7 +674,7 @@
   // ------------------------------------------------------------------
   function viewLists() {
     const vals = n => M.listOptions(ctx, n).join(", ") || "Empty";
-    return { title: "Dropdown lists", back: true, html: '<div class="card list">' + [["Category", "Categories"], ["Condition", "Conditions"], ["Grader", "Graders"]].map(x =>
+    return { title: "Dropdown lists", back: true, html: '<div class="card list">' + [["Category", "Types"], ["Sub-type", "Sub-types"], ["Team or franchise", "Teams or franchises"], ["Condition", "Conditions"], ["Grader", "Graders"]].map(x =>
       '<a class="list-item" href="#/collectibles/list/' + x[0] + '"><span class="thumb">' + IC.tag + '</span><div class="body"><div class="title">' + x[1] + '</div><div class="sub">' + esc(vals(x[0])) + '</div></div><span class="thumb">' + ICONS.next + '</span></a>').join("") + '</div>' };
   }
   function view(args) {
@@ -487,12 +693,17 @@
       case "insured": return viewInsured();
       case "scan": return viewScan();
       case "lists": return viewLists();
-      case "list": return M.listView(ctx, { table: "lists", list: args[1], title: { Category: "Categories", Condition: "Conditions", Grader: "Graders" }[args[1]] || args[1] });
+      case "list": {
+        const nested = LIST_UP[args[1]];
+        return M.listView(ctx, { table: "lists", list: args[1], title: { Category: "Types", "Sub-type": "Sub-types", "Team or franchise": "Teams or franchises", Condition: "Conditions", Grader: "Graders" }[args[1]] || args[1],
+          sub: nested ? r => r["Parent"] ? "Under " + r["Parent"] : "Under any " + (nested === "Category" ? "type" : "sub-type") : null,
+          sort: nested ? (a, b) => ((b["Active"] !== false) - (a["Active"] !== false)) || M.dropCmp(a["Parent"] || "", b["Parent"] || "") || M.dropCmp(a["Value"], b["Value"]) : null });
+      }
       case "deleted": return M.deletedView(ctx);
       default: return viewHome();
     }
   }
-  C.registerModule("collectibles", view, () => { cv.data = null; cv.loading = false; cv.ai = null; M.clearDeleted("collectibles"); });
+  C.registerModule("collectibles", view, () => { cv.data = null; cv.loading = false; cv.ai = null; cv.fsel = []; M.clearDeleted("collectibles"); });
 
   // ------------------------------------------------------------------
   // Check-off (shown at once; the server catches up, Undo for a few seconds)
@@ -595,6 +806,9 @@
       switch (d.col) {
         case "retry": cv.error = ""; C.render(); break;
         case "new-col": e.preventDefault(); M.recordForm(ctx, "collections", ""); break;
+        case "filter": openFilter(); break;
+        case "unfilter": cv.fsel = cv.fsel.filter(k => k !== d.k); C.render(); break;
+        case "unfilter-all": cv.fsel = []; C.render(); break;
         case "add-item": M.recordForm(ctx, "items", "", { prefill: { "Collection ID": d.id }, hide: ["Collection ID"] }); break;
         // A second (or later) copy starts out as an extra to trade (untick to keep it).
         case "add-copy": M.recordForm(ctx, "copies", "", { prefill: { "Item ID": d.id, "For Trade": (copyMap()[d.id] || []).length > 0 }, hide: ["Item ID"] }); break;

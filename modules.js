@@ -289,14 +289,15 @@
 
   // Asks for a new value for a dropdown list and saves it. Resolves to the value (or "" if cancelled).
   // have: values already offered (picking one of those just selects it).
-  function addListValue(ctx, mod, list, text, have) {
+  // parent: the choice it belongs under (a sub-type's type), saved with it when given.
+  function addListValue(ctx, mod, list, text, have, parent) {
     mod = mod || (ctx && ctx.key);
     return new Promise(resolve => {
       let result = "";
       C.openSheet({
         title: "Add to " + list, submitLabel: "Add",
         body: '<div class="field"><label for="add_new_value">New choice</label><input type="text" id="add_new_value" name="value" maxlength="100" required autocomplete="off" value="' + esc(text || "") + '"></div>' +
-          '<p class="hint">It’s added to the ' + esc(list) + ' list for everyone.</p>',
+          '<p class="hint">It’s added to the ' + esc(list) + ' list' + (parent ? ' under ' + esc(parent) : '') + ' for everyone.</p>',
         onReady: form => { const i = $("#add_new_value", form); setTimeout(() => { i.focus(); i.select(); }, 50); },
         onClose: () => resolve(result),
         onSubmit: async v => {
@@ -305,6 +306,7 @@
           const same = (have || []).find(x => String(x).toLowerCase() === value.toLowerCase());
           if (same) { result = same; return true; }
           const values = { "List": list, "Value": value };
+          if (parent) values["Parent"] = parent;
           if (ctx && ctx.key === mod) await ctx.save("modAdd", { table: "lists", values: values }, "Added to " + list);
           else { await C.api("modAdd", { module: mod, table: "lists", values: values }); toast("Added to " + list); }
           result = value;
@@ -320,7 +322,7 @@
     const list = sel.dataset.addList;
     if (list) {
       const have = [...sel.options].filter(o => o.value !== NEW && o.value !== "").map(o => o.value);
-      addListValue(ctx, mod, list, text, have).then(v => { if (v) pickAdded(sel, v); });
+      addListValue(ctx, mod, list, text, have, sel.dataset.addParent || "").then(v => { if (v) pickAdded(sel, v); });
       return;
     }
     if (!ctx) { toast("Open that module to add one there.", true); return; }

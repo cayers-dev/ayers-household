@@ -38,9 +38,11 @@ function collectiblesDef_() {
             title: r => r["Name"],
             fields: [
                { name: "Name", type: "text", required: true },
-               { name: "Category", type: "list", list: "Category", required: true },
+               { name: "Category", label: "Type", type: "list", list: "Category", required: true },
+               { name: "Sub Type", label: "Sub-type", type: "list", list: "Sub-type" },
+               { name: "Theme", label: "Team or franchise", type: "list", list: "Team or franchise" },
+               { name: "Trading Cards", label: "Trading cards", type: "bool", hint: "Shows team, position and card numbers." },
                { name: "Maker", type: "text", hint: "Mattel, Funko, Parkside, Topps…" },
-               { name: "Theme", label: "Franchise or theme", type: "text" },
                { name: "Year", type: "number" },
                { name: "Group By", label: "Group items by", type: "choice", options: COL_GROUP, default: "Series" },
                { name: "Owner", type: "user", readOnly: true, hidden: true },
@@ -96,14 +98,15 @@ function collectiblesDef_() {
                { name: "Notes", type: "longtext" }
             ] },
          lists: { tab: "Lists", label: "Dropdown Lists", id: "List Value ID", prefix: "LST-", kind: "list", area: "collectibles",
-            unique: ["List", "Value"], title: r => r["List"] + ": " + r["Value"],
+            unique: ["List", "Parent", "Value"], title: r => r["List"] + ": " + r["Value"],
             fields: [
                { name: "List", type: "text", required: true },
                { name: "Value", type: "text", required: true },
+               { name: "Parent", label: "Belongs to", type: "text", hint: "The type (for a sub-type) or sub-type (for a team or franchise) it sits under." },
                { name: "Sort", type: "number" }
             ] }
       },
-      lists: ["Category", "Condition", "Grader"],
+      lists: ["Category", "Sub-type", "Team or franchise", "Condition", "Grader"],
       orderedLists: ["Condition"],
       rowHidden: colHidden_,
       allow: colAllow_,
@@ -133,7 +136,22 @@ function collectiblesDef_() {
 
 const colKey_ = s => String(s === undefined || s === null ? "" : s).replace(/\s+/g, " ").trim().toLowerCase();
 const colIds_ = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
-const colIsCards_ = c => /card/i.test(String((c && c["Category"]) || ""));
+// Card features (team, position, card numbers): the collection's "Trading cards" box; older ones
+// named their type "Trading cards – …".
+const colIsCards_ = c => !!c && (c["Trading Cards"] === true || /card/i.test(String(c["Category"] || "")));
+// The three levels: Type (Category) › Sub-type › Team or franchise (Theme). Each level's choices
+// belong to the level above (a list value's Parent); one with no Parent fits under any.
+const COL_LEVELS = [["Sub Type", "Sub-type", "Category"], ["Theme", "Team or franchise", "Sub Type"]];
+function colCheckLevels_(def, merged) {
+   COL_LEVELS.forEach(l => {
+      const v = String(merged[l[0]] || ""), up = String(merged[l[2]] || "");
+      if (!v) return;
+      const rows = modRows_(def, "lists").filter(r => r["List"] === l[1] && String(r["Value"]).toLowerCase() === v.toLowerCase());
+      if (!rows.length) return;   // an old value kept on an edit (checked by the list rule on new ones)
+      if (!rows.some(r => !r["Parent"] || String(r["Parent"]).toLowerCase() === up.toLowerCase()))
+         throw coreError_("INVALID", "“" + v + "” isn't under " + (up ? "“" + up + "”" : "the level above") + ". Pick it again.");
+   });
+}
 
 // Lookups by ID over every row (deleted too), made once per request per tab.
 const COL_IDX = new WeakMap();
@@ -215,6 +233,16 @@ function colBeforeSave_(tableKey, values, before, user, req) {
       ["Visible To", "Editors"].forEach(k => { if (k in values) values[k] = colIds_(values[k]).filter(id => id !== owner).join(","); });
       const merged = Object.assign({}, before || {}, values);
       if (merged["Year"] !== "" && merged["Year"] !== undefined && (merged["Year"] < 1900 || merged["Year"] > 2100)) throw coreError_("INVALID", "Year must look like " + vehToday_().slice(0, 4) + ".");
+      if (!merged["Sub Type"] && merged["Theme"] && ("Sub Type" in values || "Theme" in values) && modRows_(def, "lists").some(r => r["List"] === "Team or franchise" && r["Value"] === merged["Theme"] && r["Parent"]))
+         throw coreError_("INVALID", "Pick a sub-type before the team or franchise.");
+      if ("Category" in values || "Sub Type" in values || "Theme" in values) colCheckLevels_(def, merged);
+   }
+   if (tableKey === "lists") {
+      const merged = Object.assign({}, before || {}, values);
+      const up = { "Sub-type": "Category", "Team or franchise": "Sub-type" }[merged["List"]];
+      if (!up) { if ("Parent" in values) values["Parent"] = ""; }
+      else if (merged["Parent"] && !modRows_(def, "lists").some(r => r["List"] === up && String(r["Value"]).toLowerCase() === String(merged["Parent"]).toLowerCase()))
+         throw coreError_("INVALID", "“" + merged["Parent"] + "” isn't on the " + (up === "Category" ? "Type" : up) + " list.");
    }
    if (tableKey === "items") {
       const merged = Object.assign({}, before || {}, values);
@@ -335,7 +363,7 @@ function colFind_(req, user) {
    if (!drkAiKey_()) throw coreError_("AI_SETUP", "AI lookup isn't set up yet. Add GEMINI_API_KEY in the script's Project Settings ▸ Script Properties.");
    const q = String(req.q || c["AI Request"] || "").replace(/\s+/g, " ").trim().slice(0, 200);
    if (!q) throw coreError_("INVALID", "Type what to look for, like “Lilo & Stitch Funko Pops”.");
-   const about = [c["Name"], c["Category"] ? "category: " + c["Category"] : "", c["Maker"] ? "maker: " + c["Maker"] : "", c["Theme"] ? "theme: " + c["Theme"] : "", c["Year"] ? "year: " + c["Year"] : ""].filter(Boolean).join("; ");
+   const about = [c["Name"], c["Category"] ? "type: " + c["Category"] : "", c["Sub Type"] ? "sub-type: " + c["Sub Type"] : "", c["Maker"] ? "maker: " + c["Maker"] : "", c["Theme"] ? "theme: " + c["Theme"] : "", c["Year"] ? "year: " + c["Year"] : ""].filter(Boolean).join("; ");
    const cards = colIsCards_(c);
    const cache = CacheService.getScriptCache();
    const ck = "col_ai_1_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, colKey_(about + "|" + q), Utilities.Charset.UTF_8)).slice(0, 40);
@@ -716,7 +744,7 @@ function colHome_(user) {
 // ------------------------------------------------------------
 const COL_SEED = {
    lists: {
-      "Category": ["Die-cast", "Funko Pop", "Loungefly", "Trading cards – Baseball", "Trading cards – NWSL", "Other"],
+      "Category": ["Baseball", "Die-cast", "Funko Pop", "Hockey", "Loungefly", "Soccer", "Other"],
       "Condition": ["Mint", "Near mint", "Excellent", "Very good", "Good", "Fair", "Poor"],
       "Grader": ["BGS", "CGC", "PSA", "SGC", "Other"]
    },

@@ -1618,6 +1618,30 @@ body.scan-open { overflow: hidden; }
 .col-search svg { width: 18px; height: 18px; flex: none; }
 .col-search input { border: 0; outline: 0; background: none; font: inherit; color: var(--text); flex: 1; min-width: 0; height: 40px; }
 #col-results:not(:empty) { margin-bottom: 12px; }
+/* Collectibles home filter: Filter button, removable tags, and the panel's tree */
+.col-searchrow { display: flex; gap: 8px; align-items: flex-start; }
+.col-searchrow .col-search { flex: 1; min-width: 0; }
+.col-fbtn { height: 44px; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.col-fbtn svg { width: 18px; height: 18px; }
+.col-fbtn.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.col-fcount { background: var(--primary-ink); color: var(--primary); border-radius: 999px; font-size: 12px; font-weight: 700; padding: 1px 7px; }
+.col-ftags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; }
+.col-ftag { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; border: 1px solid var(--primary); background: var(--primary-soft); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.col-ftag svg { width: 14px; height: 14px; }
+.col-ftag:hover { background: var(--hover-bg); }
+.col-ftags .link-btn { font-size: 13px; padding: 6px 4px; }
+.col-fshow { margin: 0 0 10px; }
+.col-ftree { display: flex; flex-direction: column; margin: 4px 0 8px; }
+.col-frow { display: flex; align-items: center; gap: 10px; min-height: 46px; padding-left: calc(var(--lv) * 28px + 4px); border-top: 1px solid var(--surface-2); border-radius: 8px; }
+.col-frow:first-child { border-top: 0; }
+.col-frow:hover { background: var(--hover-bg); }
+.col-frow input[type="checkbox"] { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--primary); }
+.col-frow label { flex: 1; display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.col-frow .col-fname { flex: 1; }
+.col-frow .col-fn { color: var(--muted); font-size: 13px; }
+.col-fopen { width: 40px; height: 40px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.col-fopen svg { width: 18px; height: 18px; }
+.field.col-wait select { color: var(--muted); }
 .actions.col-top { margin: 0 0 12px; flex-wrap: wrap; }
 .col-card { align-items: center; }
 .col-cover { width: 60px; height: 60px; border-radius: 10px; object-fit: cover; flex: none; background: var(--primary-soft); }
